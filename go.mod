@@ -128,3 +128,10 @@ require (
 	rsc.io/omap v1.2.0 // indirect
 	rsc.io/ordered v1.1.1 // indirect
 )
+
+exclude (
+	// v0.2.0 drops plugin/limit, which libopenapi still imports.
+	github.com/pb33f/go-yaml v0.2.0
+	// adk-utils-go v1.4.0 does not implement model.LLM.Capabilities, added in v2.9.0.
+	google.golang.org/adk/v2 v2.9.0
+)
