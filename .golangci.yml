@@ -77,6 +77,18 @@ linters:
       # that pass them through must not wrap and bury the actionable message.
       ignore-package-globs:
         - github.com/jtarchie/topbanana/internal/textedit
+      # Wrapping echo.NewHTTPError hides its status from echo; ignore-sigs replaces defaults, hence restated.
+      ignore-sigs:
+        - .Errorf(
+        - errors.New(
+        - errors.Unwrap(
+        - errors.Join(
+        - .Wrap(
+        - .Wrapf(
+        - .WithMessage(
+        - .WithMessagef(
+        - .WithStack(
+        - echo/v5.NewHTTPError(
     sloglint:
       # Enforce slog.DiscardHandler over slog.NewTextHandler(io.Discard, nil)
       no-raw-keys: false
