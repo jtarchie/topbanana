@@ -264,7 +264,7 @@ func (s *Server) systemHandler(c *echo.Context) error {
 
 	return s.render(c, "system", systemData{
 		Chrome:        Chrome{Active: "system"},
-		Flash:         c.QueryParam("flash"),
+		Flash:         flashNotice(c),
 		AppCount:      len(appRows),
 		CustomDomains: customDomains,
 		StorageBytes:  storage.TotalBytes,

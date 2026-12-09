@@ -195,13 +195,14 @@ func (s *adminController) adminUsersHandler(c *echo.Context) error {
 	}
 	sort.SliceStable(inviteRows, func(i, j int) bool { return inviteRows[i].Email < inviteRows[j].Email })
 
+	flash, errMsg := notice(c)
 	return s.render(c, "admin_users", adminUsersData{
 		Chrome:          Chrome{Active: "admin_users"},
 		Users:           rows,
 		Invites:         inviteRows,
 		PendingInvites:  len(inviteRows),
-		Flash:           c.QueryParam("flash"),
-		Error:           c.QueryParam("error"),
+		Flash:           flash,
+		Error:           errMsg,
 		Roles:           []string{string(auth.RoleAdmin), string(auth.RoleSuperAdmin)},
 		SuggestedModels: suggestedModels,
 	})
@@ -216,11 +217,12 @@ func (s *adminController) adminClientsHandler(c *echo.Context) error {
 		return httpErr(http.StatusInternalServerError, "list mcp clients", err)
 	}
 
+	flash, errMsg := notice(c)
 	return s.render(c, "admin_clients", adminClientsData{
 		Chrome:     Chrome{Active: "admin_clients"},
 		MCPClients: mcpRows,
-		Flash:      c.QueryParam("flash"),
-		Error:      c.QueryParam("error"),
+		Flash:      flash,
+		Error:      errMsg,
 	})
 }
 

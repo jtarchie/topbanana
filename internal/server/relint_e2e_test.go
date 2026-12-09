@@ -55,7 +55,8 @@ func TestRelint_DeterministicAutoFix_SkipsAgent(t *testing.T) {
 		t.Fatalf("status: got %d want 303; body=%q", rec.Code, rec.Body.String())
 	}
 	loc := rec.Header().Get("Location")
-	if loc != "/workspace/"+slug+"?flash=lint-autofixed" {
+	// Prefix, not equality: every redirect carrying a notice also carries its signature.
+	if !strings.HasPrefix(loc, "/workspace/"+slug+"?flash=lint-autofixed") {
 		t.Fatalf("redirect: got %q, want /workspace/%s?flash=lint-autofixed (a ?building=1 redirect means the agent path was taken)", loc, slug)
 	}
 

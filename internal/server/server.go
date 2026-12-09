@@ -261,6 +261,7 @@ func New(d Deps) (*echo.Echo, *Server) {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	e.Use(slogecho.New(logger))
 	e.Use(hstsMiddleware())
+	e.Use(signNotices())
 	e.Use(s.subdomainMiddleware())
 
 	s.mountRoutes(e)
@@ -676,7 +677,7 @@ func (s *sitesController) appsHandler(c *echo.Context) error {
 	return s.render(c, "apps", appsData{
 		Chrome:         Chrome{Active: "apps"},
 		Apps:           links,
-		Flash:          c.QueryParam("flash"),
+		Flash:          flashNotice(c),
 		OverQuotaCount: over,
 		MaxApps:        quotaCap,
 	})

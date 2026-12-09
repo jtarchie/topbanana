@@ -94,4 +94,6 @@ The three reported problems share one cause: per-site navigation is declared thr
 
 Implemented: Must Fix 1-5, Should Fix 1, 5, 6, 7, both Open Decisions as recommended. Screenshots were then taken with the repo's headless-Chrome test harness (seeded site with entries and mail) at 375 / 768 / 1024 / 1280 for `/apps`, `/overview`, `/inbox`, `/manage`, `/workspace`; they were scratch files and are not kept here.
 
-Still open: Should Fix 3 (Validate still reports in the editor) and 4 (flash text echoed on the older pages; the new Overview uses sentinels), Could Improve 1-3, and from Must Fix 4 the build-failure / certificate-failure state and sorting rows with something waiting to the top.
+Should Fix 4 followed: notices are now signed on redirect and verified on render (`notice.go`). README screenshots were refreshed.
+
+Still open: Should Fix 3 (Validate still reports in the editor), Could Improve 1-3, and from Must Fix 4 the build-failure / certificate-failure state and sorting rows with something waiting to the top.

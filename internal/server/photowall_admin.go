@@ -79,7 +79,7 @@ func (s *photowallController) photoQueueHandler(c *echo.Context) error {
 		PendingCount:  len(rows),
 		ApprovedCount: approved,
 		Pending:       rows,
-		Flash:         c.QueryParam("flash"),
+		Flash:         flashNotice(c),
 	})
 }
 

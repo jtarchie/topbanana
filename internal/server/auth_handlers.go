@@ -216,6 +216,7 @@ func (s *accountController) accountHandler(c *echo.Context) error {
 		// per project.
 		mcpCmd = "claude mcp add --scope user --transport http topbanana " + mcpEndpoint
 	}
+	flash, errMsg := notice(c)
 	return s.render(c, "account", accountData{
 		Chrome:      Chrome{Active: "account"},
 		Email:       user.Email,
@@ -223,8 +224,8 @@ func (s *accountController) accountHandler(c *echo.Context) error {
 		Credentials: creds,
 		MCPCommand:  mcpCmd,
 		MCPEndpoint: mcpEndpoint,
-		Flash:       c.QueryParam("flash"),
-		Error:       c.QueryParam("error"),
+		Flash:       flash,
+		Error:       errMsg,
 	})
 }
 
