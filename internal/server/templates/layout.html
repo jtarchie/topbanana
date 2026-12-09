@@ -178,8 +178,10 @@
      These are links between pages, not an ARIA tab widget: no tablist/tab
      roles, and the current page is marked aria-current rather than by colour
      alone. The daisyUI tab classes are only the look. */}}
+{{/* max-w-4xl is the width of every tab's page, so the strip and the page
+     below it share a left edge. */}}
 <nav class="bg-base-100 border-b border-base-300" aria-label="This site">
-  <div class="max-w-6xl mx-auto px-4 sm:px-6">
+  <div class="max-w-4xl mx-auto px-4 sm:px-6">
     <div class="tabs tabs-bordered inline-flex flex-wrap -mb-px gap-1">
       <a href="/overview/{{ .Slug }}" class="tab{{ if eq .Active `overview` }} tab-active{{ end }}"{{ if eq .Active `overview` }} aria-current="page"{{ end }}>Overview</a>
       <a href="/workspace/{{ .Slug }}" class="tab{{ if eq .Active `workspace` }} tab-active{{ end }}"{{ if eq .Active `workspace` }} aria-current="page"{{ end }}>Edit</a>

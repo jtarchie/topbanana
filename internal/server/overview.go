@@ -7,6 +7,8 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/jtarchie/topbanana/internal/build"
+	"github.com/jtarchie/topbanana/internal/editrec"
+	"github.com/jtarchie/topbanana/internal/events"
 	"github.com/jtarchie/topbanana/internal/guide"
 	"github.com/jtarchie/topbanana/internal/linkcheck"
 	"github.com/jtarchie/topbanana/internal/templates"
@@ -25,6 +27,7 @@ type overviewData struct {
 	Flash      string
 	LastEdited string
 	siteActivity
+	siteHealth
 	// PhotoWall and FormsEnabled say which activity rows can ever be non-zero,
 	// so a brochure site doesn't list three permanent zeroes.
 	PhotoWall    bool
@@ -41,6 +44,64 @@ type overviewData struct {
 	LinksOK       int
 	LinksProblems []linkcheck.Result
 	LinksStale    bool
+}
+
+// siteHealth is what is wrong with a site right now, for the apps list and
+// the Overview. Everything in it is something the owner has to act on, which
+// is what separates it from siteActivity: a count of entries is news, a
+// failed certificate is a site visitors cannot open.
+type siteHealth struct {
+	// Building is an agent run in flight (this process's tracker; free).
+	Building bool
+	// RunFailed is the newest recorded change having ended in failure. A later
+	// successful run, text edit, or restore is a newer record and clears it.
+	RunFailed  bool
+	RunMessage string
+	// CertProblems lists custom domains whose certificate failed to issue or
+	// has expired. Pending (nobody has asked yet) is not a problem.
+	CertProblems []certProblem
+}
+
+type certProblem struct {
+	Host    string
+	Expired bool
+	// Error is the ACME error verbatim; it names the cause (DNS, CAA, rate limit).
+	Error string
+}
+
+// NeedsAttention is the predicate behind the apps-list ordering and the
+// Overview's "Needs attention" list.
+func (h siteHealth) NeedsAttention() bool {
+	return h.RunFailed || len(h.CertProblems) > 0
+}
+
+// healthFor reads a site's health. newest is the site's latest transcript
+// row, which the caller already listed for "Edited …".
+//
+// ponytail: the run summary is an uncached GET per listed site, and each
+// custom domain costs two cache reads. Fine at tens of sites; if /apps gets
+// slow for a super admin, write the last run's status into the sidecar at
+// Finish and read it from the meta the row already holds.
+func (s *Server) healthFor(ctx context.Context, slug string, meta build.SiteMeta, newest *editrec.Listing) siteHealth {
+	h := siteHealth{Building: s.buildInFlight(slug)}
+	if newest != nil && !h.Building {
+		if sum, ok := editrec.ReadSummary(ctx, s.store, newest.Key); ok && sum.Status == events.StatusFailed {
+			h.RunFailed = true
+			h.RunMessage = sum.FinalMessage
+		}
+	}
+	if s.certs == nil {
+		return h
+	}
+	for _, host := range meta.Domains {
+		switch c := s.checkCert(ctx, host); c.Status {
+		case certFailed:
+			h.CertProblems = append(h.CertProblems, certProblem{Host: host, Error: c.LastError})
+		case certExpired:
+			h.CertProblems = append(h.CertProblems, certProblem{Host: host, Expired: true, Error: c.LastError})
+		}
+	}
+	return h
 }
 
 // siteActivity is what visitors sent a site, counted. The apps list and the
@@ -113,7 +174,7 @@ func (s *sitesController) overviewHandler(c *echo.Context) error {
 		}
 	}
 
-	lastEdited, _ := s.lastEditedFor(ctx, slug)
+	lastEdited, _, newest := s.lastEditedFor(ctx, slug)
 
 	return s.render(c, "overview", overviewData{
 		Chrome:        s.siteChrome(c, slug, meta.Title, "overview"),
@@ -123,6 +184,7 @@ func (s *sitesController) overviewHandler(c *echo.Context) error {
 		Flash:         c.QueryParam("flash"),
 		LastEdited:    lastEdited,
 		siteActivity:  s.activityFor(ctx, slug, meta),
+		siteHealth:    s.healthFor(ctx, slug, meta, newest),
 		PhotoWall:     base != nil && base.EnablesPhotoWall,
 		FormsEnabled:  tmpl != nil && tmpl.EnablesFunctions,
 		GuideResults:  report.Results,

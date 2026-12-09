@@ -52,7 +52,8 @@
           data-name="{{ .Name }}"
           data-title="{{ .Title }}"
           data-description="{{ .Description }}"
-          data-edited="{{ .EditedAt }}">
+          data-edited="{{ .EditedAt }}"
+          {{ if .Attention }}data-attention="1"{{ end }}>
         {{/* The whole row is clickable, but only the title is an anchor: its
              ::after is stretched over the row (the li is position:relative via
              row-stack). That keeps the badges below real links of their own —
@@ -78,6 +79,9 @@
                    carries the newest message's age, which is honest without
                    one. "entries", not "form entries": on a photo-wall site
                    the same rows are uploaded photos. */}}
+              {{ if .Building }}<a href="/workspace/{{ .Name }}" class="relative badge badge-info badge-sm">Building</a>{{ end }}
+              {{ if .RunFailed }}<a href="/workspace/{{ .Name }}" class="relative badge badge-error badge-sm">Last change failed</a>{{ end }}
+              {{ if .CertProblems }}<a href="/overview/{{ .Name }}" class="relative badge badge-error badge-sm">Certificate problem</a>{{ end }}
               {{ if .PendingPhotos }}<a href="/photos/{{ .Name }}" class="relative badge badge-warning badge-sm">{{ .PendingPhotos }} {{ if eq .PendingPhotos 1 }}photo{{ else }}photos{{ end }} to review</a>{{ end }}
               {{ if .Submissions }}<a href="/inbox/{{ .Name }}" class="relative badge badge-primary badge-sm">{{ .Submissions }} {{ if eq .Submissions 1 }}entry{{ else }}entries{{ end }}</a>{{ end }}
               {{ if .Mail }}<a href="/inbox/{{ .Name }}#mail-heading" class="relative badge badge-primary badge-sm">{{ .Mail }} mail, latest {{ .MailLatest }}</a>{{ end }}
@@ -212,6 +216,10 @@
     var mode = sort.value;
     var items = Array.prototype.slice.call(list.querySelectorAll(':scope > li[data-name]'));
     items.sort(function (a, b) {
+      // Rows waiting on the owner stay on top in either order, matching the
+      // server's initial sort.
+      var aa = a.dataset.attention ? 0 : 1, ab = b.dataset.attention ? 0 : 1;
+      if (aa !== ab) return aa - ab;
       if (mode === 'recent') {
         var ea = parseInt(a.dataset.edited || '0', 10);
         var eb = parseInt(b.dataset.edited || '0', 10);

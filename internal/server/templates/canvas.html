@@ -159,13 +159,11 @@
 
 {{/* Flash values are SENTINELS mapped to copy here, never echoed text — a
      crafted ?flash= link must not print its own words in a trusted banner. */}}
-{{ if or (eq .Flash "restored") (eq .Flash "snapshot-deleted") (eq .Flash "lint-clean") (eq .Flash "lint-autofixed") }}
+{{ if or (eq .Flash "restored") (eq .Flash "snapshot-deleted") }}
 <div class="alert alert-success rounded-none py-2 shrink-0" role="status">
   <span>
     {{ if eq .Flash "restored" }}Restored. The current state was saved first, so you can bring it back from Version history.{{ end }}
     {{ if eq .Flash "snapshot-deleted" }}Snapshot deleted.{{ end }}
-    {{ if eq .Flash "lint-clean" }}Validation passed. No issues found.{{ end }}
-    {{ if eq .Flash "lint-autofixed" }}Issues fixed automatically. No agent run was needed.{{ end }}
   </span>
 </div>
 {{ end }}

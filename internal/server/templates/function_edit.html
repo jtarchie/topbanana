@@ -14,7 +14,7 @@
 <body class="min-h-screen flex flex-col bg-base-100">
 {{ template "brand" . }}
 {{ template "site_subnav" . }}
-<main class="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-6">
+<main class="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8">
   <div class="flex flex-wrap items-center gap-2 mb-2">
     <form method="POST" action="/files/{{ .Slug }}" class="flex flex-wrap items-baseline gap-x-1 gap-y-2 text-2xl sm:text-3xl font-semibold tracking-tight">
       <input type="hidden" name="_method" value="PATCH">

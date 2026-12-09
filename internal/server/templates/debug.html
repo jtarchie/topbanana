@@ -7,8 +7,8 @@
 <body class="min-h-screen flex flex-col bg-base-100">
 {{ template "brand" . }}
 {{ template "site_subnav" . }}
-<main class="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-6">
-  <h1 class="text-2xl sm:text-3xl font-semibold tracking-tight mb-2">Build transcripts</h1>
+<main class="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8">
+  <h1 class="text-2xl font-semibold tracking-tight mb-2">Build transcripts</h1>
   <p class="text-base-content/70 mb-4">Every build and edit run is captured here, every step the AI took, plus before/after for every file it changed. Useful when something didn't update the way you expected.</p>
 
   {{ if not .Rows }}

@@ -558,6 +558,13 @@ type appLink struct {
 	MailLatest    string
 	// Private marks a site only its owner and collaborators can open.
 	Private bool
+	// Building, RunFailed and CertProblems are the row's health badges (see
+	// siteHealth). Attention is "something here is waiting on the owner":
+	// a health problem or photos to review. Such rows sort first.
+	Building     bool
+	RunFailed    bool
+	CertProblems int
+	Attention    bool
 	// Owner is set only on a row a super admin sees by role alone: someone
 	// else's site, which "Your apps" would otherwise present as theirs.
 	Owner string
@@ -630,7 +637,8 @@ func (s *sitesController) appsHandler(c *echo.Context) error {
 			if len(meta.Domains) > 0 {
 				primaryDomain = meta.Domains[0]
 			}
-			lastEdited, editedAt := s.lastEditedFor(ctx, app)
+			lastEdited, editedAt, newest := s.lastEditedFor(ctx, app)
+			health := s.healthFor(ctx, app, meta, newest)
 			act := s.activityFor(ctx, app, meta)
 			owner := ""
 			if !granted {
@@ -649,6 +657,10 @@ func (s *sitesController) appsHandler(c *echo.Context) error {
 				Mail:          act.Mail,
 				MailLatest:    act.MailLatest,
 				Private:       meta.Private,
+				Building:      health.Building,
+				RunFailed:     health.RunFailed,
+				CertProblems:  len(health.CertProblems),
+				Attention:     health.NeedsAttention() || act.PendingPhotos > 0,
 				Owner:         owner,
 				// A super admin reaching a site by role isn't collaborating on
 				// it, so the badge keys on an actual grant rather than on "not
@@ -670,6 +682,9 @@ func (s *sitesController) appsHandler(c *echo.Context) error {
 	}
 
 	sort.SliceStable(links, func(i, j int) bool {
+		if links[i].Attention != links[j].Attention {
+			return links[i].Attention
+		}
 		return appLinkKey(links[i]) < appLinkKey(links[j])
 	})
 
@@ -712,13 +727,16 @@ func (s *Server) appsOverQuota(user *auth.User) (int, int) {
 // site). The transcript list is small (capped by retention in editrec.Trim),
 // so this is O(N) per app card. The raw timestamp lets the apps template
 // emit a sort key without re-parsing the humanized form.
-func (s *Server) lastEditedFor(ctx context.Context, slug string) (string, int64) {
+//
+// The newest row itself is returned too, so healthFor can read that run's
+// outcome without listing again.
+func (s *Server) lastEditedFor(ctx context.Context, slug string) (string, int64, *editrec.Listing) {
 	rows, err := editrec.List(ctx, s.store, slug)
 	if err != nil || len(rows) == 0 {
-		return "", 0
+		return "", 0, nil
 	}
 	t := rows[0].Timestamp
-	return humanizeAge(t), t.Unix()
+	return humanizeAge(t), t.Unix(), &rows[0]
 }
 
 // appLinkKey orders apps by Title when present, otherwise by slug — keeps
@@ -1000,7 +1018,7 @@ func (s *sitesController) relintHandler(c *echo.Context) error {
 	// fix-up path has regenerated pages from error text alone before now.
 	if len(lint.Blocking(lintErrs)) == 0 {
 		slog.Info("relint.clean", "slug", slug, "warnings", len(lintErrs))
-		return c.Redirect(http.StatusSeeOther, "/workspace/"+slug+"?flash=lint-clean") //nolint:wrapcheck
+		return c.Redirect(http.StatusSeeOther, "/overview/"+slug+"?flash=lint-clean") //nolint:wrapcheck
 	}
 
 	// Clear deterministically fixable issues in-code before reaching for the
@@ -1014,7 +1032,7 @@ func (s *sitesController) relintHandler(c *echo.Context) error {
 	residual := s.build.Lint(ctx, slug, tmpl)
 	if len(lint.Blocking(residual)) == 0 {
 		slog.Info("relint.autofixed", "slug", slug, "fixed", len(lintErrs)-len(residual))
-		return c.Redirect(http.StatusSeeOther, "/workspace/"+slug+"?flash=lint-autofixed") //nolint:wrapcheck
+		return c.Redirect(http.StatusSeeOther, "/overview/"+slug+"?flash=lint-autofixed") //nolint:wrapcheck
 	}
 
 	// Residual, non-mechanical issues need the agent. Relint should run

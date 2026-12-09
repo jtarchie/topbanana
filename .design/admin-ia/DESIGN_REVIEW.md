@@ -96,4 +96,6 @@ Implemented: Must Fix 1-5, Should Fix 1, 5, 6, 7, both Open Decisions as recomme
 
 Should Fix 4 followed: notices are now signed on redirect and verified on render (`notice.go`). README screenshots were refreshed.
 
-Still open: Should Fix 3 (Validate still reports in the editor), Could Improve 1-3, and from Must Fix 4 the build-failure / certificate-failure state and sorting rows with something waiting to the top.
+Third pass: `/apps` and Overview now show a failed last change, certificate problems and a build in progress, and rows waiting on the owner sort first. Validate reports on Overview. Site tabs share one width (`max-w-4xl`) and one heading size.
+
+Still open: entry timestamps (submissions carry no reliable time), the transcript viewer and photo queue keep their own widths, and `system.png` / `admin-users.png` / `live-build.png` in the README are still old captures.

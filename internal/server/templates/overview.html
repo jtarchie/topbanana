@@ -7,12 +7,18 @@
 <body class="min-h-screen flex flex-col bg-base-200">
 {{ template "brand" . }}
 {{ template "site_subnav" . }}
-<main class="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-8 space-y-6">
+<main class="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8 space-y-6">
 
   {{/* Flash values are SENTINELS mapped to copy here, never echoed text — a
        crafted ?flash= link must not print its own words in a trusted banner. */}}
-  {{ if eq .Flash "links-checked" }}
-    <div class="alert alert-success" role="status"><span>Links checked.</span></div>
+  {{ if or (eq .Flash "links-checked") (eq .Flash "lint-clean") (eq .Flash "lint-autofixed") }}
+    <div class="alert alert-success" role="status">
+      <span>
+        {{ if eq .Flash "links-checked" }}Links checked.{{ end }}
+        {{ if eq .Flash "lint-clean" }}Validation passed. No issues found.{{ end }}
+        {{ if eq .Flash "lint-autofixed" }}Issues fixed automatically. No agent run was needed.{{ end }}
+      </span>
+    </div>
   {{ end }}
 
   {{/* Identity band: what this site is, where it lives, and how close it is
@@ -53,6 +59,51 @@
     </div>
   </header>
 
+
+  {{/* What is wrong right now. Above everything else because each row is a
+       site that is broken or about to be, not news. The certificate error is
+       printed verbatim: it names the cause (DNS, CAA, rate limit) and any
+       paraphrase would lose it. */}}
+  {{ if or .Building .RunFailed .CertProblems }}
+  <section aria-labelledby="attention-heading">
+    <h2 id="attention-heading" class="text-sm font-semibold uppercase tracking-wide text-base-content/70 px-1 mb-2">{{ if or .RunFailed .CertProblems }}Needs attention{{ else }}In progress{{ end }}</h2>
+    <ul class="divide-y divide-base-300 border border-base-300 rounded-box overflow-hidden bg-base-100">
+      {{ if .Building }}
+      <li>
+        <a href="/workspace/{{ .Slug }}" class="flex items-center gap-3 px-4 py-3 hover:bg-base-200 transition">
+          <span class="badge badge-info badge-sm shrink-0">Building</span>
+          <div class="flex-1 text-sm font-medium">A change is being made right now.</div>
+          <span class="text-base-content/60" aria-hidden="true">→</span>
+        </a>
+      </li>
+      {{ end }}
+      {{ if .RunFailed }}
+      <li>
+        <a href="/workspace/{{ .Slug }}" class="flex items-start gap-3 px-4 py-3 hover:bg-base-200 transition">
+          <span class="badge badge-error badge-sm shrink-0 mt-0.5">Failed</span>
+          <div class="flex-1 min-w-0">
+            <div class="text-sm font-medium">The last change did not finish.</div>
+            <p class="text-xs text-base-content/70 mt-0.5">{{ if .RunMessage }}{{ .RunMessage }}{{ else }}Open the editor to see what happened and try again.{{ end }}</p>
+          </div>
+          <span class="text-base-content/60" aria-hidden="true">→</span>
+        </a>
+      </li>
+      {{ end }}
+      {{ range .CertProblems }}
+      <li>
+        <a href="/manage/{{ $.Slug }}" class="flex items-start gap-3 px-4 py-3 hover:bg-base-200 transition">
+          <span class="badge badge-error badge-sm shrink-0 mt-0.5">Certificate</span>
+          <div class="flex-1 min-w-0">
+            <div class="text-sm font-medium"><span class="font-mono">{{ .Host }}</span> {{ if .Expired }}has an expired certificate{{ else }}has no certificate{{ end }}. Visitors see a security warning.</div>
+            {{ if .Error }}<p class="text-xs text-base-content/70 mt-0.5 break-words font-mono">{{ .Error }}</p>{{ end }}
+          </div>
+          <span class="text-base-content/60" aria-hidden="true">→</span>
+        </a>
+      </li>
+      {{ end }}
+    </ul>
+  </section>
+  {{ end }}
 
   {{/* What visitors sent. Only the kinds this site can receive are listed, so
        a brochure site shows nothing here instead of three permanent zeroes.
