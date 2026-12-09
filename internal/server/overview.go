@@ -55,8 +55,7 @@ type siteHealth struct {
 	Building bool
 	// RunFailed is the newest recorded change having ended in failure. A later
 	// successful run, text edit, or restore is a newer record and clears it.
-	RunFailed  bool
-	RunMessage string
+	RunFailed bool
 	// CertProblems lists custom domains whose certificate failed to issue or
 	// has expired. Pending (nobody has asked yet) is not a problem.
 	CertProblems []certProblem
@@ -87,7 +86,6 @@ func (s *Server) healthFor(ctx context.Context, slug string, meta build.SiteMeta
 	if newest != nil && !h.Building {
 		if sum, ok := editrec.ReadSummary(ctx, s.store, newest.Key); ok && sum.Status == events.StatusFailed {
 			h.RunFailed = true
-			h.RunMessage = sum.FinalMessage
 		}
 	}
 	if s.certs == nil {

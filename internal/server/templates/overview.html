@@ -83,7 +83,7 @@
           <span class="badge badge-error badge-sm shrink-0 mt-0.5">Failed</span>
           <div class="flex-1 min-w-0">
             <div class="text-sm font-medium">The last change did not finish.</div>
-            <p class="text-xs text-base-content/70 mt-0.5">{{ if .RunMessage }}{{ .RunMessage }}{{ else }}Open the editor to see what happened and try again.{{ end }}</p>
+            <p class="text-xs text-base-content/70 mt-0.5">Open the editor to see what happened and try again.</p>
           </div>
           <span class="text-base-content/60" aria-hidden="true">→</span>
         </a>
@@ -212,8 +212,9 @@
   {{ end }}
 
   {{/* Validate runs the deterministic lint pass and auto-fixes what it can,
-       without spending an agent run. It redirects to the editor with a flash:
-       when something does need the agent, that is where the run shows. */}}
+       without spending an agent run. The result lands back here; only when
+       something needs the agent does it redirect to the editor, where the
+       run shows. */}}
   <form method="POST" action="/apps/{{ .Slug }}/lint" class="action-row">
     <div class="flex-1 min-w-[15rem]">
       <div class="text-sm font-medium">Validate site</div>

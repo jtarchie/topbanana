@@ -98,4 +98,4 @@ Should Fix 4 followed: notices are now signed on redirect and verified on render
 
 Third pass: `/apps` and Overview now show a failed last change, certificate problems and a build in progress, and rows waiting on the owner sort first. Validate reports on Overview. Site tabs share one width (`max-w-4xl`) and one heading size.
 
-Still open: entry timestamps (submissions carry no reliable time), the transcript viewer and photo queue keep their own widths, and `system.png` / `admin-users.png` / `live-build.png` in the README are still old captures.
+Still open: entry timestamps (submissions carry no reliable time), the transcript viewer and photo queue keep their own widths, and `live-build.png` in the README is still an old capture (needs a real agent run mid-stream).
