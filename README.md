@@ -111,7 +111,7 @@ build success rates, and recent activity.
 
 <br><br>
 
-<img src="docs/screenshots/admin-users.png" alt="User management: invite a new user, pending invites with copy-paste URLs, and the full users table with roles and passkeys" width="820">
+<img src="docs/screenshots/admin-users.png" alt="Admin → People: an Invite a user button and the full users table with roles, quotas, passkeys, and per-account actions" width="820">
 
 </div>
 
