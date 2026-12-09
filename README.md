@@ -57,13 +57,13 @@ link-in-bio page — same prompt-to-URL path, wildly different results.
 
 ## Edit without writing code
 
-A site is never a dead end. The **Workspace** pairs your pages with a live
-preview and an "ask for a change" box — describe an edit and the agent makes
-it. **Theme Studio** restyles the whole site with one click across 30+ themes.
+A site is never a dead end. The **editor** shows your live site with an "ask
+for a change" box on top — click anything to aim at just that, describe an
+edit, and the agent makes it. **Theme Studio** restyles the whole site with one click across 30+ themes.
 
 <div align="center">
 
-<img src="docs/screenshots/workspace-editor.png" alt="The Workspace: page list and tools on the left, a live preview in the center, and a describe-a-change box" width="820">
+<img src="docs/screenshots/workspace-editor.png" alt="The editor: the live site fills the page, with a page switcher and site links in the top bar and a describe-a-change box floating at the bottom" width="820">
 
 <br><br>
 
@@ -73,19 +73,28 @@ it. **Theme Studio** restyles the whole site with one click across 30+ themes.
 
 ## Manage everything in one place
 
-Your apps list shows everything you've built, last-edited at a glance. Each site
-opens on three tabs: **Edit** to change it, **Inbox** for whatever visitors sent
-(form submissions you can download as CSV or JSON, plus the photo-wall queue),
-and **Settings** for custom domains with copy-paste DNS, a private toggle,
-exports, and a completeness checklist.
+Your apps list shows everything you've built, with what visitors sent each site
+and when it was last edited. Each site has four tabs: **Overview** for what came
+in and a completeness checklist, **Edit** to change it, **Inbox** for whatever
+visitors sent (form submissions you can download as CSV or JSON, the photo-wall
+queue, and caught email), and **Settings** for custom domains with copy-paste
+DNS, a private toggle, sharing, and exports.
 
 <div align="center">
 
-<img src="docs/screenshots/apps.png" alt="The apps list showing six sites with descriptions and last-edited times" width="820">
+<img src="docs/screenshots/apps.png" alt="The apps list showing six sites with descriptions, last-edited times, and badges for form entries and mail received" width="820">
 
 <br><br>
 
-<img src="docs/screenshots/manage-submissions.png" alt="The Settings tab: a completeness checklist, site permissions, custom-domain DNS instructions, and the danger zone" width="640">
+<img src="docs/screenshots/overview.png" alt="The Overview tab: the site's address and status, counts of entries and mail from visitors, a completeness checklist, and a validate button" width="640">
+
+<br><br>
+
+<img src="docs/screenshots/inbox.png" alt="The Inbox tab: a table of form submissions with CSV and JSON downloads, and a list of caught email" width="640">
+
+<br><br>
+
+<img src="docs/screenshots/settings.png" alt="The Settings tab: site permissions, custom-domain DNS instructions, advanced tools, sharing, and the irreversible actions" width="640">
 
 </div>
 
