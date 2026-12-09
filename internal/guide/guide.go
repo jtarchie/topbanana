@@ -2,7 +2,7 @@
 // "is my site complete?" checklist. For each site type (template) the
 // template declares a set of essential content pieces (templates.GuideItem);
 // this package detects — with inspectable rules over the site's real HTML, no
-// AI — which are present, and the manage page renders the ✓/✗ result.
+// AI — which are present, and the Overview page renders the ✓/✗ result.
 //
 // It is the advisory counterpart to internal/lint: lint enforces hard build
 // invariants for the agent, guide tells the owner what a credible site of this
@@ -26,14 +26,14 @@ const (
 )
 
 // Result pairs one declared essential with whether it was found, plus the
-// editor deep link the manage page renders for a missing item.
+// editor deep link the Overview page renders for a missing item.
 type Result struct {
 	Item         templates.GuideItem
 	Present      bool
 	WorkspaceURL string
 }
 
-// Report is the aggregate the manage page renders: the per-item results and a
+// Report is the aggregate the Overview page renders: the per-item results and a
 // present/total tally for the "N of M essentials" badge.
 type Report struct {
 	Results []Result

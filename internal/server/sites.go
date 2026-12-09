@@ -41,6 +41,7 @@ func (s *sitesController) register(g *echo.Group, owns echo.MiddlewareFunc) {
 	// redirect to a gated URL reveals nothing the gate wouldn't.
 	g.GET("/v2/workspace/:slug", s.redirectToWorkspace)
 	g.POST("/text/:slug", s.textEditHandler, owns, promptBodyCap)
+	g.GET("/overview/:slug", s.overviewHandler, owns)
 	g.GET("/manage/:slug", s.manageHandler, owns)
 	g.POST("/manage/:slug/links", s.checkLinksHandler, owns)
 	g.GET("/inbox/:slug", s.inboxHandler, owns)

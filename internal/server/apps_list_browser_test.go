@@ -182,8 +182,8 @@ func TestAppsList_ControlsKeepRowsIntactInBrowser(t *testing.T) {
 	} {
 		assertRowsIntact(t, stage.name, stage.state, onLoad, seeded)
 	}
-	if onLoad.MenuItems != onLoad.Menus*4 {
-		t.Errorf("on load: %d menu items across %d menus — expected the 4-item row menu (Edit/Inbox/Settings/Delete); update this if the menu changed", onLoad.MenuItems, onLoad.Menus)
+	if onLoad.MenuItems != onLoad.Menus*5 {
+		t.Errorf("on load: %d menu items across %d menus — expected the 5-item row menu (Overview/Edit/Inbox/Settings/Delete); update this if the menu changed", onLoad.MenuItems, onLoad.Menus)
 	}
 
 	// A shared Minio bucket (the storetest conformance mode) can hold apps

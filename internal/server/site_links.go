@@ -3,7 +3,6 @@ package server
 import (
 	"fmt"
 	"net/http"
-	"net/url"
 
 	"github.com/labstack/echo/v5"
 )
@@ -21,5 +20,5 @@ func (s *sitesController) checkLinksHandler(c *echo.Context) error {
 	if err != nil {
 		return fmt.Errorf("check links: %w", err)
 	}
-	return c.Redirect(http.StatusSeeOther, "/manage/"+slug+"?flash="+url.QueryEscape("Links checked.")+"#links-heading") //nolint:wrapcheck
+	return c.Redirect(http.StatusSeeOther, "/overview/"+slug+"?flash=links-checked#links-heading") //nolint:wrapcheck
 }

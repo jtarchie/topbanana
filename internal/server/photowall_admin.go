@@ -72,18 +72,10 @@ func (s *photowallController) photoQueueHandler(c *echo.Context) error {
 		})
 	}
 
-	siteName := s.build.ReadMeta(ctx, slug).Title
-	if siteName == "" {
-		siteName = slug
-	}
+	meta := s.build.ReadMeta(ctx, slug)
 
 	return s.render(c, "photo_queue", photoQueueData{
-		Chrome: Chrome{
-			Slug:     slug,
-			SiteName: siteName,
-			SiteURL:  s.siteURL(c, slug, "/"),
-			Active:   "manage",
-		},
+		Chrome:        s.siteChrome(c, slug, meta.Title, "inbox"),
 		PendingCount:  len(rows),
 		ApprovedCount: approved,
 		Pending:       rows,

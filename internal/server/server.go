@@ -189,6 +189,7 @@ func New(d Deps) (*echo.Echo, *Server) {
 		{"landing", landingTemplate},
 		{"apps", appsTemplate},
 		{"canvas", canvasTemplate},
+		{"overview", overviewTemplate},
 		{"manage", manageTemplate},
 		{"inbox", inboxTemplate},
 		{"mail", mailTemplate},
@@ -549,6 +550,16 @@ type appLink struct {
 	// uploaded photos. 0 hides the badge, and 0 is also what any site that
 	// can't hold entries at all reports without a read (see submissionCount).
 	Submissions int
+	// PendingPhotos and Mail are the other two things a visitor can send; see
+	// siteActivity. Each renders its own badge linking to where it is handled.
+	PendingPhotos int
+	Mail          int
+	MailLatest    string
+	// Private marks a site only its owner and collaborators can open.
+	Private bool
+	// Owner is set only on a row a super admin sees by role alone: someone
+	// else's site, which "Your apps" would otherwise present as theirs.
+	Owner string
 	// Shared marks a site the viewer collaborates on rather than owns. The
 	// row otherwise looks identical, and the destructive actions behind it
 	// (delete, transfer) are owner-only — without the badge the first sign
@@ -619,6 +630,11 @@ func (s *sitesController) appsHandler(c *echo.Context) error {
 				primaryDomain = meta.Domains[0]
 			}
 			lastEdited, editedAt := s.lastEditedFor(ctx, app)
+			act := s.activityFor(ctx, app, meta)
+			owner := ""
+			if !granted {
+				owner = meta.OwnerID
+			}
 			rows[i] = appLink{
 				Name:          app,
 				Title:         meta.Title,
@@ -627,7 +643,12 @@ func (s *sitesController) appsHandler(c *echo.Context) error {
 				LastEdited:    lastEdited,
 				EditedAt:      editedAt,
 				PrimaryDomain: primaryDomain,
-				Submissions:   s.submissionCount(ctx, app, meta),
+				Submissions:   act.Entries,
+				PendingPhotos: act.PendingPhotos,
+				Mail:          act.Mail,
+				MailLatest:    act.MailLatest,
+				Private:       meta.Private,
+				Owner:         owner,
 				// A super admin reaching a site by role isn't collaborating on
 				// it, so the badge keys on an actual grant rather than on "not
 				// the owner". granted is false when user is nil, which is what
@@ -682,17 +703,6 @@ func (s *Server) appsOverQuota(user *auth.User) (int, int) {
 		return 0, quotaCap
 	}
 	return count - quotaCap, quotaCap
-}
-
-// siteNameOrSlug returns the site's friendly title for the chrome breadcrumb,
-// falling back to the slug itself when no title has been generated yet. Used
-// by the per-site handlers that share layout.html's `brand` partial.
-func (s *Server) siteNameOrSlug(ctx context.Context, slug string) string {
-	meta := s.build.ReadMeta(ctx, slug)
-	if meta.Title != "" {
-		return meta.Title
-	}
-	return slug
 }
 
 // lastEditedFor returns a relative timestamp for the most recent transcript

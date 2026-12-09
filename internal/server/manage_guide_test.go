@@ -31,7 +31,7 @@ func TestManagePage_CompletenessGuide_PartialSite(t *testing.T) {
 	mustWrite(t, ctx, st, slug, "index.html", index, "text/html")
 	writeMeta(t, ctx, st, slug, build.SiteMeta{Template: "restaurant", OwnerID: testAdminUser})
 
-	body := getManage(t, handler, slug)
+	body := getOverview(t, handler, slug)
 
 	for _, want := range []string{
 		"Is my site complete?",
@@ -60,21 +60,21 @@ func TestManagePage_CompletenessGuide_HiddenWithoutGuide(t *testing.T) {
 	mustWrite(t, ctx, st, slug, "index.html", "<h1>hi</h1>", "text/html")
 	writeMeta(t, ctx, st, slug, build.SiteMeta{Template: "blank", OwnerID: testAdminUser})
 
-	body := getManage(t, handler, slug)
+	body := getOverview(t, handler, slug)
 	if strings.Contains(body, "Is my site complete?") {
 		t.Error("blank template (no guide) should not render the completeness card")
 	}
 }
 
-func getManage(t *testing.T, handler http.Handler, slug string) string {
+func getOverview(t *testing.T, handler http.Handler, slug string) string {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/manage/"+slug, nil)
+	req := httptest.NewRequest(http.MethodGet, "/overview/"+slug, nil)
 	req.Host = "localhost"
 	req.AddCookie(testSessionCookie)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /manage/%s: %d body=%q", slug, rec.Code, rec.Body.String())
+		t.Fatalf("GET /overview/%s: %d body=%q", slug, rec.Code, rec.Body.String())
 	}
 	return rec.Body.String()
 }

@@ -13,108 +13,10 @@
     <div class="alert alert-success" role="status"><span>{{ .Flash }}</span></div>
   {{ end }}
 
-  {{/* Identity band: what this site is, where it lives, and how close it is
-       to done. A summary you read, not a task — so it is deliberately not a
-       card like the ones below it. */}}
-  <header aria-labelledby="site-name">
-    <div class="flex gap-3 items-start sm:items-center justify-between flex-wrap">
-      <div class="min-w-0">
-        <h1 id="site-name" class="text-2xl font-semibold tracking-tight break-words">
-          {{ if .Title }}{{ .Title }}{{ else }}<span class="font-mono">{{ .Slug }}</span>{{ end }}
-        </h1>
-        <div class="flex items-center flex-wrap gap-2 mt-2">
-          <a class="link link-primary font-mono text-sm break-all" href="{{ .SiteURL }}" target="_blank" rel="noopener">{{ .SiteURL }}</a>
-          <button type="button" class="btn btn-ghost btn-xs js-copy shrink-0" data-copy="{{ .SiteURL }}" data-copied-label="Copied!" aria-label="Copy site address">Copy</button>
-        </div>
-        <div class="flex items-center flex-wrap gap-2 mt-2">
-          {{ if .Private }}
-            <span class="badge badge-neutral gap-1">
-              <svg viewBox="0 0 24 24" class="h-3 w-3" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
-              Private
-            </span>
-          {{ else }}
-            <span class="badge badge-success gap-1.5">
-              <span class="inline-block h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true"></span>
-              Live
-            </span>
-          {{ end }}
-          {{ if .TemplateLabel }}<span class="badge badge-ghost">{{ .TemplateLabel }} template</span>{{ end }}
-        </div>
-      </div>
-      {{ if gt .GuideTotal 0 }}
-      <a href="#guide-heading"
-         class="badge badge-lg shrink-0 whitespace-nowrap {{ if .GuideComplete }}badge-success{{ else }}badge-warning{{ end }}"
-         aria-label="{{ .GuidePresent }} of {{ .GuideTotal }} essentials present">
-        {{ if .GuideComplete }}✓ {{ end }}{{ .GuidePresent }} of {{ .GuideTotal }} essentials
-      </a>
-      {{ end }}
-    </div>
+  <header>
+    <h1 class="text-2xl font-semibold tracking-tight">Settings</h1>
+    <p class="text-sm text-base-content/70 mt-1">How {{ .SiteName }} behaves and who can reach it.</p>
   </header>
-
-  {{ if gt .GuideTotal 0 }}
-    <section class="card bg-base-100 border border-base-300" aria-labelledby="guide-heading">
-      <div class="card-body">
-        <h2 id="guide-heading" class="card-title text-lg">Is my site complete?</h2>
-        <p class="text-sm text-base-content/70">
-          A quick checklist for a credible {{ if .TemplateLabel }}{{ .TemplateLabel }}{{ else }}site{{ end }}. These checks read your pages directly, with no AI and nothing hidden.
-        </p>
-        {{/* Missing items first — they're the call to action — then the
-             passes, compacted, so the work-left reads at a glance. */}}
-        <ul class="divide-y divide-base-300 border border-base-300 rounded-box mt-2 overflow-hidden">
-          {{ range .GuideResults }}{{ if not .Present }}
-          <li class="flex items-start gap-3 px-4 py-3 bg-warning/10">
-            <span class="mt-0.5 shrink-0 text-base text-warning" aria-hidden="true">✗</span>
-            <div class="flex-1 min-w-0">
-              <div class="text-sm font-medium">{{ .Item.Label }}<span class="sr-only"> — missing</span></div>
-              <p class="text-xs text-base-content/70 mt-0.5">{{ .Item.Why }}</p>
-              <p class="text-xs text-base-content/80 mt-1">{{ .Item.How }}</p>
-              <a href="{{ .WorkspaceURL }}" class="link link-primary text-xs font-medium mt-1 inline-block">Add this in the editor →</a>
-            </div>
-          </li>
-          {{ end }}{{ end }}
-          {{ range .GuideResults }}{{ if .Present }}
-          <li class="flex items-center gap-3 px-4 py-2.5">
-            <span class="shrink-0 text-base text-success" aria-hidden="true">✓</span>
-            <div class="text-sm text-base-content/80 min-w-0">{{ .Item.Label }}<span class="sr-only"> — present</span></div>
-          </li>
-          {{ end }}{{ end }}
-        </ul>
-      </div>
-    </section>
-  {{ end }}
-
-  {{ if and .LinksEnabled (gt .LinksTotal 0) }}
-    <section class="card bg-base-100 border border-base-300" aria-labelledby="links-heading">
-      <div class="card-body">
-        <div class="flex items-start justify-between gap-3 flex-wrap">
-          <h2 id="links-heading" class="card-title text-lg">Links to other sites</h2>
-          <form method="POST" action="/manage/{{ .Slug }}/links">
-            <button type="submit" class="btn btn-sm">Check now</button>
-          </form>
-        </div>
-        <p class="text-sm text-base-content/70">
-          We open every link, image, and video on your pages that points at another website, the way a visitor would. {{ .LinksOK }} of {{ .LinksTotal }} work.
-          {{ if .LinksStale }}Some answers are being refreshed now; reload in a minute.{{ end }}
-        </p>
-        {{ if .LinksProblems }}
-        <ul class="divide-y divide-base-300 border border-base-300 rounded-box mt-2 overflow-hidden">
-          {{ range .LinksProblems }}
-          <li class="flex items-start gap-3 px-4 py-3 {{ if eq .Status "dead" }}bg-warning/10{{ end }}">
-            <span class="badge badge-sm shrink-0 mt-0.5 {{ if eq .Status "dead" }}badge-warning{{ else }}badge-ghost{{ end }}">
-              {{- if eq .Status "dead" }}Broken{{ else if eq .Status "suspect" }}Couldn't reach{{ else if eq .Status "unverified" }}Can't verify{{ else }}Not checked yet{{ end -}}
-            </span>
-            <div class="flex-1 min-w-0">
-              <a class="link text-sm font-mono break-all" href="{{ .URL }}" target="_blank" rel="noopener noreferrer">{{ .URL }}</a>
-              {{ if .Reason }}<p class="text-xs text-base-content/70 mt-0.5">{{ .Reason }}{{ if eq .Status "unverified" }}. Open it yourself to confirm{{ end }}</p>{{ end }}
-              <p class="text-xs text-base-content/70 mt-0.5">On {{ range $i, $p := .Pages }}{{ if $i }}, {{ end }}{{ $p }}{{ end }}</p>
-            </div>
-          </li>
-          {{ end }}
-        </ul>
-        {{ end }}
-      </div>
-    </section>
-  {{ end }}
 
   {{ if .SetupNotes }}
     <section class="card bg-base-100 border border-base-300" aria-labelledby="setup-heading">
@@ -214,6 +116,43 @@
     </section>
   </form>
 
+  {{/* Mail. Shown once mail is on, or to a super admin so there is a way to
+       turn it on. Its own form and POST: the toggle is super-admin-only and
+       must not ride along on the general settings save. The messages are on
+       the Inbox tab. */}}
+  {{ if and .MailAvailable (or .MailTab .IsSuperAdmin) }}
+  <section class="card bg-base-100 border border-base-300" aria-labelledby="mail-heading">
+    <form method="POST" action="/mail/{{ .Slug }}/settings" class="card-body gap-3">
+      <h2 id="mail-heading" class="card-title text-lg">Mail</h2>
+      <p class="text-sm text-base-content/70">Catches email sent to any address at this site's web addresses and shows it in your <a href="/inbox/{{ .Slug }}#mail-heading" class="link">Inbox</a>. Receive-only: nothing here can reply or send.</p>
+      {{ if .IsSuperAdmin }}
+      <label class="flex items-start gap-3 cursor-pointer">
+        <input type="checkbox" name="enabled" {{ if .MailEnabled }}checked{{ end }} class="toggle toggle-primary shrink-0 mt-0.5">
+        <span class="text-sm">
+          <span class="font-medium">Receive mail for this site</span>
+          <span class="block text-xs text-base-content/60">Super admins only. Opens this site's addresses to mail from anyone on the internet.</span>
+        </span>
+      </label>
+      {{ end }}
+      <label class="form-control max-w-xs">
+        <span class="label-text text-sm font-medium mb-1">Keep messages for</span>
+        <select name="ttl_hours" class="select select-bordered select-sm">
+          {{ range .MailTTLs }}<option value="{{ .Hours }}"{{ if eq .Hours $.MailTTLHours }} selected{{ end }}>{{ .Label }}</option>{{ end }}
+        </select>
+      </label>
+      <p class="text-xs text-base-content/60">A shorter period applies to mail that arrives after you save.</p>
+      {{ if .MailEnabled }}
+      <div class="text-sm">
+        <p class="font-medium">Addresses</p>
+        <ul class="font-mono text-sm mt-1 space-y-0.5">{{ range .MailAddresses }}<li class="break-all">{{ . }}</li>{{ end }}</ul>
+        <p class="text-xs text-base-content/60 mt-1">Any name before the @ works. A custom domain that is a CNAME to this site's address receives mail automatically. A root domain (<span class="font-mono">example.com</span>) needs its own record: <code class="font-mono bg-base-200 px-1 rounded">MX 10 {{ .MXHost }}</code>. That replaces any mail provider the domain already uses.</p>
+      </div>
+      {{ end }}
+      <div class="card-actions justify-end"><button type="submit" class="btn btn-primary btn-sm">Save</button></div>
+    </form>
+  </section>
+  {{ end }}
+
   {{/* Diagnostics. Quiet by default — a list, not a card, because these are
        destinations rather than settings. The image drawer used to live here
        too; it was the same drawer the editor already ships, so browsing and
@@ -221,17 +160,6 @@
   <section aria-labelledby="advanced-heading">
     <h2 id="advanced-heading" class="text-sm font-semibold uppercase tracking-wide text-base-content/70 px-1 mb-2">Advanced tools</h2>
     <ul class="divide-y divide-base-300 border border-base-300 rounded-box overflow-hidden bg-base-100">
-      {{ if and .MailAvailable (or .MailTab .IsSuperAdmin) }}
-      <li>
-        <a href="/mail/{{ .Slug }}" class="flex items-center gap-3 px-4 py-3 hover:bg-base-200 transition">
-          <div class="flex-1">
-            <div class="text-sm font-medium">Mail</div>
-            <p class="text-xs text-base-content/70 mt-0.5">{{ if .MailTab }}Catch-all inbox for this site's addresses: retention and caught messages.{{ else }}Off. Only a super admin can turn on mail for a site.{{ end }}</p>
-          </div>
-          <span class="text-base-content/60" aria-hidden="true">→</span>
-        </a>
-      </li>
-      {{ end }}
       <li>
         <a href="/files/{{ .Slug }}" class="flex items-center gap-3 px-4 py-3 hover:bg-base-200 transition">
           <div class="flex-1">
@@ -264,18 +192,6 @@
           </div>
           <span class="text-base-content/60" aria-hidden="true">→</span>
         </a>
-      </li>
-      {{/* Validate runs the deterministic lint pass and auto-fixes what it can,
-           without spending an agent run. It redirects back to the editor with
-           a flash, which is where the result matters. */}}
-      <li>
-        <form method="POST" action="/apps/{{ .Slug }}/lint" class="flex items-center gap-3 px-4 py-3 hover:bg-base-200 transition">
-          <div class="flex-1">
-            <div class="text-sm font-medium">Validate site</div>
-            <p class="text-xs text-base-content/70 mt-0.5">Check every page for broken links, missing titles, and other integrity problems. Fixes what it safely can.</p>
-          </div>
-          <button type="submit" class="btn btn-sm btn-outline">Validate</button>
-        </form>
       </li>
       <li>
         <a href="/export/{{ .Slug }}" class="flex items-center gap-3 px-4 py-3 hover:bg-base-200 transition">

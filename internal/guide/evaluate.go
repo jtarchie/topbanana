@@ -12,7 +12,7 @@ import (
 )
 
 // Evaluate runs the template's declared guide items against the site's stored
-// HTML and returns a Report for the manage page. It degrades gracefully and
+// HTML and returns a Report for the Overview page. It degrades gracefully and
 // never errors: a nil template or one with no guide yields an empty Report (the
 // card is hidden); a list/read failure yields an empty Report (the manage page
 // must never 500 over the guide); an unparseable page is skipped.

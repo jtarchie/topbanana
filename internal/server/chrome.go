@@ -22,11 +22,11 @@ type Chrome struct {
 	// Active is the nav-highlight key. Compared against the literal
 	// strings in the brand + admin_subnav + site_subnav partials
 	// ("apps", "account", "admin_users", "admin_clients", "system",
-	// "workspace", "inbox", "manage") to decide which tab gets
+	// "overview", "workspace", "inbox", "manage") to decide which tab gets
 	// `btn-active` / `tab-active`.
 	Active string
 
-	// MailTab shows the Mail tab; only sites a super admin enabled mail on have one.
+	// MailTab is whether mail is on for this site (super-admin-enabled): it shows the Inbox mail section and the Settings mail card.
 	MailTab bool
 	// MailAvailable is whether this instance receives SMTP at all; it gates the super admin's way in to enable a site.
 	MailAvailable bool

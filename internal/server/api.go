@@ -428,12 +428,7 @@ func (s *functionsController) functionEditHandler(c *echo.Context) error {
 		return notFound()
 	}
 	return s.render(c, "function_edit", functionEditData{
-		Chrome: Chrome{
-			Slug:     slug,
-			SiteName: s.siteNameOrSlug(ctx, slug),
-			SiteURL:  s.siteURL(c, slug, "/"),
-			Active:   "workspace",
-		},
+		Chrome:    s.siteChrome(c, slug, s.build.ReadMeta(ctx, slug).Title, "manage"),
 		Name:      name,
 		APIURL:    s.siteURL(c, slug, "/api/"+name),
 		Source:    highlightJS(obj.Content),

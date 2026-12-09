@@ -29,6 +29,9 @@ var canvasTemplate string
 //go:embed templates/runfeed_js.html
 var runFeedJSTemplate string
 
+//go:embed templates/overview.html
+var overviewTemplate string
+
 //go:embed templates/manage.html
 var manageTemplate string
 

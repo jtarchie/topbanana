@@ -53,26 +53,34 @@
           data-title="{{ .Title }}"
           data-description="{{ .Description }}"
           data-edited="{{ .EditedAt }}">
-        <a href="/workspace/{{ .Name }}" class="block p-4 pr-32">
+        {{/* The whole row is clickable, but only the title is an anchor: its
+             ::after is stretched over the row (the li is position:relative via
+             row-stack). That keeps the badges below real links of their own —
+             inside a row-wide <a> they would be nested anchors, which is
+             invalid — and they sit above the stretched area with `relative`.
+             The row opens the site's Overview, not the editor: on a site that
+             already exists, "what came in" is the commoner reason to visit. */}}
+        <div class="p-4 pr-32 sm:pr-48">
           <div class="flex items-baseline justify-between gap-3 flex-wrap">
             <h2 class="text-base font-semibold leading-tight">
-              {{ if .Title }}{{ .Title }}{{ else }}<span class="font-mono">{{ .Name }}</span>{{ end }}
+              <a href="/overview/{{ .Name }}" class="after:absolute after:inset-0 after:content-['']">{{ if .Title }}{{ .Title }}{{ else }}<span class="font-mono">{{ .Name }}</span>{{ end }}</a>
               {{/* Shared sites look like owned ones apart from this badge, and
                    the owner-only actions in the menu 403 rather than hide. */}}
               {{ if .Shared }}<span class="badge badge-ghost badge-sm align-middle ml-1">Shared</span>{{ end }}
+              {{ if .Private }}<span class="badge badge-neutral badge-sm align-middle ml-1">Private</span>{{ end }}
             </h2>
-            <span class="flex items-baseline gap-2 shrink-0">
-              {{/* Entry count, not "new since you last looked" — the platform
-                   stores no per-owner read marker, so a badge claiming "new"
-                   would be lying the second time you load the page. A stable
-                   total still answers the glance question: it moved, go look. */}}
-              {{/* "entries", not "form entries": on a photo-wall site the same
-                   rows are uploaded photos, and the Inbox lists both the same
-                   way. The badge is deliberately not a link — it sits inside
-                   the row's workspace anchor, where a nested <a> is invalid
-                   HTML — so the wording states where the entries are rather
-                   than telling the user to click it. Inbox is in the row menu. */}}
-              {{ if .Submissions }}<span class="badge badge-primary badge-sm" title="{{ .Submissions }} waiting in this app's Inbox">{{ .Submissions }} {{ if eq .Submissions 1 }}entry{{ else }}entries{{ end }}</span>{{ end }}
+            <span class="flex items-baseline gap-x-2 gap-y-1 flex-wrap min-w-0">
+              {{/* What visitors sent, most urgent first: photos wait on the
+                   owner, entries and mail are already recorded. Entries and
+                   mail are totals, not "new since you last looked" — the
+                   platform stores no per-owner read marker, so a badge
+                   claiming "new" would be lying on the second page load. Mail
+                   carries the newest message's age, which is honest without
+                   one. "entries", not "form entries": on a photo-wall site
+                   the same rows are uploaded photos. */}}
+              {{ if .PendingPhotos }}<a href="/photos/{{ .Name }}" class="relative badge badge-warning badge-sm">{{ .PendingPhotos }} {{ if eq .PendingPhotos 1 }}photo{{ else }}photos{{ end }} to review</a>{{ end }}
+              {{ if .Submissions }}<a href="/inbox/{{ .Name }}" class="relative badge badge-primary badge-sm">{{ .Submissions }} {{ if eq .Submissions 1 }}entry{{ else }}entries{{ end }}</a>{{ end }}
+              {{ if .Mail }}<a href="/inbox/{{ .Name }}#mail-heading" class="relative badge badge-primary badge-sm">{{ .Mail }} mail, latest {{ .MailLatest }}</a>{{ end }}
               {{ if .LastEdited }}<span class="text-xs text-base-content/60">Edited {{ .LastEdited }}</span>{{ end }}
             </span>
           </div>
@@ -80,9 +88,12 @@
           <p class="text-xs text-base-content/60 mt-1.5 truncate">
             <span class="font-mono">{{ .Name }}</span>
             {{ if .PrimaryDomain }}<span class="mx-1 text-base-content/60">·</span><span class="font-mono">{{ .PrimaryDomain }}</span>{{ end }}
+            {{/* Only on a row a super admin sees by role: someone else's site. */}}
+            {{ if .Owner }}<span class="mx-1 text-base-content/60">·</span>owned by {{ .Owner }}{{ end }}
           </p>
-        </a>
+        </div>
         <div class="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1">
+          <a href="/workspace/{{ .Name }}" class="btn btn-ghost btn-sm max-sm:hidden">Edit</a>
           <a href="{{ .URL }}" class="btn btn-ghost btn-sm" target="_blank" rel="noopener" aria-label="Open live site">Open ↗</a>
           <div class="dropdown dropdown-end">
             {{/* Focusable div with role=button, not a button element: daisyUI's
@@ -96,9 +107,7 @@
               </svg>
             </div>
             <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-10 w-44 p-2 shadow border border-base-300">
-              <li><a href="/workspace/{{ .Name }}">Edit</a></li>
-              <li><a href="/inbox/{{ .Name }}">Inbox</a></li>
-              <li><a href="/manage/{{ .Name }}">Settings</a></li>
+              {{ template "site_menu_items" .Name }}
               {{/* Delete is owner-only (requireSlugOwner). Rendering it on a
                    shared row would offer a button that always 403s. */}}
               {{ if not .Shared }}

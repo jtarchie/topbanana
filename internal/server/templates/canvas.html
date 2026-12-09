@@ -92,6 +92,13 @@
     <span id="canvas-host" class="text-xs font-mono text-base-content/70 truncate hidden sm:inline">{{ .SiteHost }}</span>
   </div>
 
+  {{/* The site's other pages. The canvas is full-bleed, so the shared tab
+       strip would cost a second row of chrome; the same four links fit in
+       this one. */}}
+  <nav aria-label="This site" id="site-nav" class="hidden lg:block shrink-0">
+    <ul class="menu menu-horizontal menu-sm p-0 text-[0.8125rem]">{{ template "site_menu_items" .Slug }}</ul>
+  </nav>
+
   <button type="button" id="changes-btn" data-panel="changes" class="btn btn-sm btn-ghost text-[0.8125rem]">Changes</button>
 
   {{/* Overflow menu. Only the tools that need the live canvas live here:
@@ -103,8 +110,8 @@
        Grouped and labelled because the menu spans two different axes: things
        that act on this site, and the site's other two tabs. Unlabelled they
        read as one list where "Settings" is a peer of "Themes", which is the
-       junk-drawer smell. The canvas is full-bleed and has no room for the
-       shared site_subnav, so this is where Inbox and Settings live. */}}
+       junk-drawer smell. On a phone this is also where the site's other
+       pages live; from lg up they are links in the bar (site-nav below). */}}
   <div class="dropdown dropdown-end" id="tools-menu">
     <button type="button" tabindex="0" class="btn btn-sm btn-ghost btn-square" aria-haspopup="menu" aria-label="More tools">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
@@ -114,9 +121,11 @@
       <li><button type="button" data-panel="themes">Themes</button></li>
       <li><button type="button" id="open-image-drawer">Images</button></li>
       <li><button type="button" data-panel="history">Version history</button></li>
-      <li class="menu-title text-xs">Go to</li>
-      <li><a href="/inbox/{{ .Slug }}">Inbox</a></li>
-      <li><a href="/manage/{{ .Slug }}">Settings</a></li>
+      {{/* Below lg only: from lg up the same four links sit in the bar itself. */}}
+      <li class="lg:hidden">
+        <h2 class="menu-title text-xs">Go to</h2>
+        <ul>{{ template "site_menu_items" .Slug }}</ul>
+      </li>
     </ul>
   </div>
 

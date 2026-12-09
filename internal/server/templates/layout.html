@@ -48,7 +48,7 @@
     </a>
     {{ if .SiteName -}}
     <span class="text-base-content/50 shrink-0" aria-hidden="true">/</span>
-    <a href="/workspace/{{ .Slug }}" class="font-mono text-sm font-medium truncate min-w-0 text-base-content/80 hover:text-base-content">{{ .SiteName }}</a>
+    <a href="/overview/{{ .Slug }}" class="font-mono text-sm font-medium truncate min-w-0 text-base-content/80 hover:text-base-content">{{ .SiteName }}</a>
     {{- end }}
   </div>
   {{/* Two audiences, two ranks. "Your apps" and "Account" are what every
@@ -60,8 +60,8 @@
        they're in. */}}
   <div class="flex-none flex items-center gap-1">
     <nav class="hidden sm:flex items-center gap-1" aria-label="Main">
-      <a href="/apps" class="btn btn-ghost btn-sm{{ if eq .Active `apps` }} btn-active{{ end }}">Your apps</a>
-      <a href="/account" class="btn btn-ghost btn-sm{{ if eq .Active `account` }} btn-active{{ end }}">Account</a>
+      <a href="/apps" class="btn btn-ghost btn-sm{{ if eq .Active `apps` }} btn-active{{ end }}"{{ if eq .Active `apps` }} aria-current="page"{{ end }}>Your apps</a>
+      <a href="/account" class="btn btn-ghost btn-sm{{ if eq .Active `account` }} btn-active{{ end }}"{{ if eq .Active `account` }} aria-current="page"{{ end }}>Account</a>
       {{ if .IsSuperAdmin }}
       <a href="/admin/users"
          class="btn btn-ghost btn-sm gap-1.5{{ if .InAdmin }} btn-active{{ end }}">
@@ -84,16 +84,16 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" class="h-5 w-5"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </div>
       <ul tabindex="0" class="dropdown-content menu menu-lg fixed inset-x-2 top-16 w-auto gap-1 bg-base-100 rounded-box z-dropdown p-2 shadow-lg border border-base-300">
-        <li><a href="/apps" class="py-3{{ if eq .Active `apps` }} active{{ end }}">Your apps</a></li>
-        <li><a href="/account" class="py-3{{ if eq .Active `account` }} active{{ end }}">Account</a></li>
+        <li><a href="/apps" class="py-3{{ if eq .Active `apps` }} active{{ end }}"{{ if eq .Active `apps` }} aria-current="page"{{ end }}>Your apps</a></li>
+        <li><a href="/account" class="py-3{{ if eq .Active `account` }} active{{ end }}"{{ if eq .Active `account` }} aria-current="page"{{ end }}>Account</a></li>
         {{ if .IsSuperAdmin }}
         {{/* The operator entries are named individually here rather than
              nested behind "Admin": a phone menu has the room, and one less
              tap beats one less line. */}}
         <li class="menu-title text-xs pt-2">Admin</li>
-        <li><a href="/admin/users" class="py-3{{ if eq .Active `admin_users` }} active{{ end }}">People</a></li>
-        {{ if .MCPEnabled }}<li><a href="/admin/clients" class="py-3{{ if eq .Active `admin_clients` }} active{{ end }}">Connections</a></li>{{ end }}
-        <li><a href="/admin/system" class="py-3{{ if eq .Active `system` }} active{{ end }}">Instance</a></li>
+        <li><a href="/admin/users" class="py-3{{ if eq .Active `admin_users` }} active{{ end }}"{{ if eq .Active `admin_users` }} aria-current="page"{{ end }}>People</a></li>
+        {{ if .MCPEnabled }}<li><a href="/admin/clients" class="py-3{{ if eq .Active `admin_clients` }} active{{ end }}"{{ if eq .Active `admin_clients` }} aria-current="page"{{ end }}>Connections</a></li>{{ end }}
+        <li><a href="/admin/system" class="py-3{{ if eq .Active `system` }} active{{ end }}"{{ if eq .Active `system` }} aria-current="page"{{ end }}>Instance</a></li>
         {{ end }}
       </ul>
     </div>
@@ -158,10 +158,10 @@
       <h1 class="text-xl font-semibold tracking-tight">Admin</h1>
       <p class="text-sm text-base-content/70">Everything on this Top Banana instance, across all accounts.</p>
     </div>
-    <nav role="tablist" class="tabs tabs-bordered inline-flex flex-wrap -mb-px gap-1 mt-3" aria-label="Admin sections">
-      <a href="/admin/users" role="tab" class="tab{{ if eq .Active `admin_users` }} tab-active{{ end }}">People</a>
-      {{ if .MCPEnabled }}<a href="/admin/clients" role="tab" class="tab{{ if eq .Active `admin_clients` }} tab-active{{ end }}">Connections</a>{{ end }}
-      <a href="/admin/system" role="tab" class="tab{{ if eq .Active `system` }} tab-active{{ end }}">Instance</a>
+    <nav class="tabs tabs-bordered inline-flex flex-wrap -mb-px gap-1 mt-3" aria-label="Admin sections">
+      <a href="/admin/users" class="tab{{ if eq .Active `admin_users` }} tab-active{{ end }}"{{ if eq .Active `admin_users` }} aria-current="page"{{ end }}>People</a>
+      {{ if .MCPEnabled }}<a href="/admin/clients" class="tab{{ if eq .Active `admin_clients` }} tab-active{{ end }}"{{ if eq .Active `admin_clients` }} aria-current="page"{{ end }}>Connections</a>{{ end }}
+      <a href="/admin/system" class="tab{{ if eq .Active `system` }} tab-active{{ end }}"{{ if eq .Active `system` }} aria-current="page"{{ end }}>Instance</a>
     </nav>
   </div>
 </div>
@@ -169,23 +169,42 @@
 
 {{ define "site_subnav" -}}
 {{ if .Slug -}}
-{{/* Three tabs, one verb each: Edit is where you change the site, Inbox is
-     what visitors sent you, Settings is how the site behaves and who can
-     reach it. The old Workspace/Manage pair split those three jobs by no
-     rule anyone could state — form submissions and the completeness
-     checklist both lived under "Manage" next to the delete button. */}}
+{{/* Four destinations, one question each: Overview is how the site is doing,
+     Edit is where you change it, Inbox is what visitors sent (form entries,
+     photos, and caught mail alike), Settings is how it behaves and who can
+     reach it. The same four are the menu items in site_menu_items below —
+     add or rename one in both, in this file, and nowhere else.
+
+     These are links between pages, not an ARIA tab widget: no tablist/tab
+     roles, and the current page is marked aria-current rather than by colour
+     alone. The daisyUI tab classes are only the look. */}}
 <nav class="bg-base-100 border-b border-base-300" aria-label="This site">
   <div class="max-w-6xl mx-auto px-4 sm:px-6">
-    <div role="tablist" class="tabs tabs-bordered inline-flex flex-wrap -mb-px gap-1">
-      <a href="/workspace/{{ .Slug }}" role="tab" class="tab{{ if eq .Active `workspace` }} tab-active{{ end }}">Edit</a>
-      <a href="/inbox/{{ .Slug }}" role="tab" class="tab{{ if eq .Active `inbox` }} tab-active{{ end }}">Inbox</a>
-      {{ if or .MailTab (eq .Active `mail`) }}<a href="/mail/{{ .Slug }}" role="tab" class="tab{{ if eq .Active `mail` }} tab-active{{ end }}">Mail</a>{{ end }}
-      <a href="/manage/{{ .Slug }}" role="tab" class="tab{{ if eq .Active `manage` }} tab-active{{ end }}">Settings</a>
-      {{ if .SiteURL }}<a class="tab tab-disabled-link ml-auto text-sm link link-hover font-medium" href="{{ .SiteURL }}" target="_blank" rel="noopener">View site →</a>{{ end }}
+    <div class="tabs tabs-bordered inline-flex flex-wrap -mb-px gap-1">
+      <a href="/overview/{{ .Slug }}" class="tab{{ if eq .Active `overview` }} tab-active{{ end }}"{{ if eq .Active `overview` }} aria-current="page"{{ end }}>Overview</a>
+      <a href="/workspace/{{ .Slug }}" class="tab{{ if eq .Active `workspace` }} tab-active{{ end }}"{{ if eq .Active `workspace` }} aria-current="page"{{ end }}>Edit</a>
+      <a href="/inbox/{{ .Slug }}" class="tab{{ if eq .Active `inbox` }} tab-active{{ end }}"{{ if eq .Active `inbox` }} aria-current="page"{{ end }}>Inbox</a>
+      <a href="/manage/{{ .Slug }}" class="tab{{ if eq .Active `manage` }} tab-active{{ end }}"{{ if eq .Active `manage` }} aria-current="page"{{ end }}>Settings</a>
+      {{ if .SiteURL }}<a class="tab ml-auto text-sm link link-hover font-medium" href="{{ .SiteURL }}" target="_blank" rel="noopener">View site →</a>{{ end }}
     </div>
   </div>
 </nav>
 {{- end }}
+{{- end }}
+
+{{ define "site_menu_items" -}}
+{{/* The site's four destinations as daisyUI menu items, for the places the
+     tab strip above can't go: a row menu on the apps list and the canvas top
+     bar. Takes the slug as dot, since an apps row has no Chrome. Keep in step
+     with site_subnav.
+     ponytail: two partials kept in step by hand, and no current-page marker
+     here (the canvas bar lists "Edit" unmarked). Give the template set a
+     FuncMap helper that builds {Slug, Active} and render both from one list
+     if a fifth destination ever shows up. */}}
+<li><a href="/overview/{{ . }}">Overview</a></li>
+<li><a href="/workspace/{{ . }}">Edit</a></li>
+<li><a href="/inbox/{{ . }}">Inbox</a></li>
+<li><a href="/manage/{{ . }}">Settings</a></li>
 {{- end }}
 
 {{ define "danger_heading" -}}

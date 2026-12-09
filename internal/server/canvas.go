@@ -218,10 +218,6 @@ func (s *sitesController) canvasHandler(c *echo.Context) error {
 	}
 	pages, _ := build.SplitFilesByKind(all)
 	meta := s.build.ReadMeta(ctx, slug)
-	siteName := meta.Title
-	if siteName == "" {
-		siteName = slug
-	}
 	currentTheme := s.readCurrentTheme(ctx, slug)
 
 	previewBase := "/s/" + url.PathEscape(slug)
@@ -231,12 +227,7 @@ func (s *sitesController) canvasHandler(c *echo.Context) error {
 	editURL := previewBase + "/" + page + "?tb_edit=1"
 
 	return s.render(c, "canvas", canvasData{
-		Chrome: Chrome{
-			Slug:     slug,
-			SiteName: siteName,
-			SiteURL:  s.siteURL(c, slug, "/"),
-			Active:   "workspace",
-		},
+		Chrome:          s.siteChrome(c, slug, meta.Title, "workspace"),
 		Page:            page,
 		Pages:           pages,
 		SiteHost:        s.siteHost(c, slug),

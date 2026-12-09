@@ -119,6 +119,47 @@
       {{ end }}
     </div>
   </section>
+
+  {{/* Caught mail. A third kind of "a visitor sent you something", so it is a
+       section here rather than a tab of its own. Only on a site a super admin
+       enabled mail for; retention and the switch are in Settings. */}}
+  {{ if .MailTab }}
+  <section class="card bg-base-100 border border-base-300" aria-labelledby="mail-heading">
+    <div class="card-body">
+      <div class="flex items-center justify-between flex-wrap gap-3">
+        <h2 id="mail-heading" class="card-title text-lg">Mail</h2>
+        {{ if .MailMessages }}
+        <form method="POST" action="/mail/{{ .Slug }}/clear" class="js-confirm"
+              data-confirm-title="Delete all mail?" data-confirm="Every caught message for this site is removed. There's no undo." data-confirm-ok="Delete all">
+          <button type="submit" class="btn btn-ghost btn-sm text-error">Delete all</button>
+        </form>
+        {{ end }}
+      </div>
+      <p class="text-sm text-base-content/70">Email sent to any address at this site's web addresses. Receive-only: nothing here can reply or send. Retention is in <a href="/manage/{{ .Slug }}#mail-heading" class="link">Settings</a>.</p>
+      {{ if gt (len .MailInboxes) 1 }}
+      <nav aria-label="Filter mail by address" class="flex flex-wrap gap-1">
+        <a href="/inbox/{{ .Slug }}#mail-heading" class="btn btn-xs{{ if not .MailFilter }} btn-active{{ else }} btn-ghost{{ end }}"{{ if not .MailFilter }} aria-current="true"{{ end }}>All</a>
+        {{ range .MailInboxes }}<a href="/inbox/{{ $.Slug }}?address={{ . }}#mail-heading" class="btn btn-xs font-mono{{ if eq . $.MailFilter }} btn-active{{ else }} btn-ghost{{ end }}"{{ if eq . $.MailFilter }} aria-current="true"{{ end }}>{{ . }}</a>{{ end }}
+      </nav>
+      {{ end }}
+      {{ if .MailMessages }}
+      <ul class="divide-y divide-base-300 border border-base-300 rounded-box mt-2">
+        {{ range .MailMessages }}
+        <li>
+          <a href="/mail/{{ $.Slug }}/m/{{ .Inbox }}/{{ .ID }}" class="flex flex-col sm:flex-row sm:items-baseline gap-x-3 px-4 py-2.5 hover:bg-base-200">
+            <span class="font-medium text-sm break-words flex-1">{{ if .Subject }}{{ .Subject }}{{ else }}(no subject){{ end }}</span>
+            <span class="text-xs text-base-content/70 break-all">{{ .From }} → <span class="font-mono">{{ .Inbox }}</span></span>
+            <time class="text-xs text-base-content/60 shrink-0" datetime="{{ .ReceivedAt.Format "2006-01-02T15:04:05Z07:00" }}">{{ .ReceivedAt.Format "Jan 2 15:04" }}</time>
+          </a>
+        </li>
+        {{ end }}
+      </ul>
+      {{ else }}
+      <p class="text-sm text-base-content/70">Nothing yet. Send a message to <span class="font-mono">{{ .MailAddress }}</span> and it shows up here.</p>
+      {{ end }}
+    </div>
+  </section>
+  {{ end }}
 </main>
 {{ template "footer" . }}
 {{ template "confirm_dialog" . }}

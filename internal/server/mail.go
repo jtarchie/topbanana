@@ -42,69 +42,32 @@ type mailTTLChoice struct {
 // mailTTLChoices are the retention options the owner picks from; a closed list keeps a forged form from setting years.
 var mailTTLChoices = []mailTTLChoice{{1, "1 hour"}, {24, "1 day"}, {24 * 7, "7 days"}, {24 * 30, "30 days"}}
 
+// mailData backs the one-message page. The list lives on the Inbox tab and
+// the settings on the Settings tab; this controller keeps the message routes
+// and the POSTs behind both.
 type mailData struct {
 	Chrome
-	Enabled   bool
-	TTLHours  int
-	TTLs      []mailTTLChoice
-	Addresses []string
-	MXHost    string
-	Inbox     string
-	Inboxes   []string
-	Messages  []mailstore.Message
-	Message   *mailstore.Message
-	Body      mailparse.Body
-	Flash     string
+	Message *mailstore.Message
+	Body    mailparse.Body
 }
 
-func (s *mailController) chrome(c *echo.Context, slug string, meta build.SiteMeta) mailData {
-	addrs := make([]string, 0, 1+len(meta.Domains))
-	addrs = append(addrs, "anything@"+slug+"."+s.domain)
-	for _, d := range meta.Domains {
-		addrs = append(addrs, "anything@"+d)
-	}
-	ttl := int(meta.MailTTL().Hours())
-	return mailData{
-		Chrome:    (&sitesController{s.Server}).siteChrome(c, slug, meta.Title, "mail"),
-		Enabled:   meta.MailEnabled,
-		TTLHours:  ttl,
-		TTLs:      mailTTLChoices,
-		Addresses: addrs,
-		MXHost:    s.mailHost,
-		Flash:     c.QueryParam("flash"),
-	}
-}
-
+// listHandler keeps old /mail/:slug links working now that the list is a
+// section of the Inbox tab.
 func (s *mailController) listHandler(c *echo.Context) error {
 	slug, err := slugParam(c)
 	if err != nil {
 		return err
 	}
-	ctx := c.Request().Context()
-	data := s.chrome(c, slug, s.build.ReadMeta(ctx, slug))
+	return c.Redirect(http.StatusFound, mailListURL(slug, "")) //nolint:wrapcheck // echo renders its own errors
+}
 
-	all, err := s.mail.List(ctx, slug, "", mailListLimit)
-	if err != nil {
-		return httpErr(http.StatusInternalServerError, "list mail", err)
+// mailListURL is where the caught-mail list lives, with an optional flash.
+func mailListURL(slug, flash string) string {
+	u := "/inbox/" + slug
+	if flash != "" {
+		u += "?flash=" + url.QueryEscape(flash)
 	}
-	seen := map[string]bool{}
-	for _, m := range all {
-		if !seen[m.Inbox] {
-			seen[m.Inbox] = true
-			data.Inboxes = append(data.Inboxes, m.Inbox)
-		}
-	}
-	data.Messages = all
-	if want, ok := mailstore.NormalizeInbox(c.QueryParam("inbox")); ok {
-		data.Inbox = want
-		data.Messages = data.Messages[:0:0]
-		for _, m := range all {
-			if m.Inbox == want {
-				data.Messages = append(data.Messages, m)
-			}
-		}
-	}
-	return s.render(c, "mail", data)
+	return u + "#mail-heading"
 }
 
 // lookup fetches one message keyed by slug, inbox and id together; any mismatch is a 404, never a hint that the id exists elsewhere.
@@ -132,10 +95,11 @@ func (s *mailController) messageHandler(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	data := s.chrome(c, slug, s.build.ReadMeta(c.Request().Context(), slug))
-	data.Message = &m
-	data.Body = mailparse.ParseBody(m.Raw)
-	return s.render(c, "mail", data)
+	return s.render(c, "mail", mailData{
+		Chrome:  s.siteChrome(c, slug, s.build.ReadMeta(c.Request().Context(), slug).Title, "inbox"),
+		Message: &m,
+		Body:    mailparse.ParseBody(m.Raw),
+	})
 }
 
 // htmlHandler is only ever framed by the message page; <base target=_blank> makes links leave the sandbox as new tabs.
@@ -169,7 +133,7 @@ func (s *mailController) deleteHandler(c *echo.Context) error {
 	if err != nil && !errors.Is(err, mailstore.ErrNotFound) {
 		return httpErr(http.StatusInternalServerError, "delete mail", err)
 	}
-	return c.Redirect(http.StatusSeeOther, "/mail/"+slug+"?flash="+url.QueryEscape("Message deleted.")) //nolint:wrapcheck // echo renders its own errors
+	return c.Redirect(http.StatusSeeOther, mailListURL(slug, "Message deleted.")) //nolint:wrapcheck // echo renders its own errors
 }
 
 func (s *mailController) clearHandler(c *echo.Context) error {
@@ -181,7 +145,7 @@ func (s *mailController) clearHandler(c *echo.Context) error {
 	if err != nil {
 		return httpErr(http.StatusInternalServerError, "clear mail", err)
 	}
-	return c.Redirect(http.StatusSeeOther, "/mail/"+slug+"?flash="+url.QueryEscape("Deleted "+strconv.Itoa(n)+" messages.")) //nolint:wrapcheck // echo renders its own errors
+	return c.Redirect(http.StatusSeeOther, mailListURL(slug, "Deleted "+strconv.Itoa(n)+" messages.")) //nolint:wrapcheck // echo renders its own errors
 }
 
 // settingsHandler lets anyone with access pick retention, but only a super admin flips MailEnabled: it opens our MX to the world for this site.
@@ -210,7 +174,7 @@ func (s *mailController) settingsHandler(c *echo.Context) error {
 	}
 	// The mail index is what the SMTP resolver reads; without a rebuild a toggle wouldn't take effect until the next unrelated save.
 	s.registry.rebuildIndexesLogging(ctx)
-	return c.Redirect(http.StatusSeeOther, "/mail/"+slug+"?flash="+url.QueryEscape("Mail settings saved.")) //nolint:wrapcheck // echo renders its own errors
+	return c.Redirect(http.StatusSeeOther, manageFlash(slug, "Mail settings saved.")+"#mail-heading") //nolint:wrapcheck // echo renders its own errors
 }
 
 func validMailTTL(hours int) bool {

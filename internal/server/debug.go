@@ -165,13 +165,8 @@ func (s *debugController) debugHandler(c *echo.Context) error {
 	}
 
 	return s.render(c, "debug", debugListData{
-		Chrome: Chrome{
-			Slug:     slug,
-			SiteName: s.siteNameOrSlug(c.Request().Context(), slug),
-			SiteURL:  s.siteURL(c, slug, "/"),
-			Active:   "debug",
-		},
-		Rows: out,
+		Chrome: s.siteChrome(c, slug, s.build.ReadMeta(c.Request().Context(), slug).Title, "manage"),
+		Rows:   out,
 	})
 }
 
@@ -193,12 +188,7 @@ func (s *debugController) debugDetailHandler(c *echo.Context) error {
 	}
 
 	data := debugDetailData{
-		Chrome: Chrome{
-			Slug:     slug,
-			SiteName: s.siteNameOrSlug(c.Request().Context(), slug),
-			SiteURL:  s.siteURL(c, slug, "/"),
-			Active:   "debug",
-		},
+		Chrome:          s.siteChrome(c, slug, s.build.ReadMeta(c.Request().Context(), slug).Title, "manage"),
 		Key:             key,
 		LogKey:          t.LogKey,
 		Model:           t.Model,

@@ -15,6 +15,7 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/jtarchie/topbanana/internal/build"
+	"github.com/jtarchie/topbanana/internal/photowall"
 	"github.com/jtarchie/topbanana/internal/state"
 )
 
@@ -150,13 +151,16 @@ func isSubmissionRow(v any) (map[string]any, bool) {
 // A load failure is a zero, not an error: a missing badge is a better apps
 // page than a 500 because one site's state blob is unreadable. It does mean an
 // S3 blip reads as "no entries" rather than "unknown".
-func (s *Server) submissionCount(ctx context.Context, slug string, meta build.SiteMeta) int {
+//
+// The second result is the photo-wall moderation queue, tallied from the same
+// blob so the apps list pays one GET for both badges.
+func (s *Server) submissionCount(ctx context.Context, slug string, meta build.SiteMeta) (entries, pendingPhotos int) {
 	if s.state == nil {
-		return 0
+		return 0, 0
 	}
 	tmpl := build.EffectiveTemplate(meta)
 	if tmpl == nil || (!tmpl.EnablesFunctions && !tmpl.EnablesPhotoWall) {
-		return 0
+		return 0, 0
 	}
 	snap, err := s.state.Load(ctx, slug)
 	if err != nil {
@@ -164,7 +168,7 @@ func (s *Server) submissionCount(ctx context.Context, slug string, meta build.Si
 		// (or a viewer navigating away, which cancels ctx mid-fan-out) would
 		// otherwise emit one warning per app per page load.
 		slog.Debug("apps.submission_count", "slug", slug, "error", err)
-		return 0
+		return 0, 0
 	}
 	count := 0
 	for _, v := range snap.Data {
@@ -172,7 +176,7 @@ func (s *Server) submissionCount(ctx context.Context, slug string, meta build.Si
 			count++
 		}
 	}
-	return count
+	return count, len(photowall.Collect(snap.Data, photowall.StatusPending))
 }
 
 var (

@@ -167,7 +167,7 @@ type getSiteGuideInput struct {
 	Slug string `json:"slug" jsonschema:"The site slug to evaluate"`
 }
 
-// registerGetSiteGuide exposes the completeness checklist the manage page
+// registerGetSiteGuide exposes the completeness checklist the Overview page
 // renders. It answers a question lint cannot: lint reports what is *broken*,
 // the guide reports what a credible site of this type is still *missing* —
 // hours on a restaurant page, an RSVP form on an event page. Fully

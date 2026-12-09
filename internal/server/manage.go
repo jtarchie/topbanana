@@ -7,11 +7,10 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/jtarchie/mailcatch/mailstore"
 	"github.com/labstack/echo/v5"
 
 	"github.com/jtarchie/topbanana/internal/build"
-	"github.com/jtarchie/topbanana/internal/guide"
-	"github.com/jtarchie/topbanana/internal/linkcheck"
 	"github.com/jtarchie/topbanana/internal/templates"
 )
 
@@ -51,11 +50,18 @@ type inboxData struct {
 	PendingPhotos  int
 	ApprovedPhotos int
 	PhotoQueueURL  string
+	// Mail* back the caught-mail section, shown only on a site a super admin
+	// enabled mail for. MailFilter is the address (local part) the list is
+	// narrowed to; MailInboxes are the ones that have mail.
+	MailMessages []mailstore.Message
+	MailInboxes  []string
+	MailFilter   string
+	MailAddress  string
 }
 
-// manageData backs the Settings tab at /manage/:slug: identity, the
-// completeness checklist, the one settings form, the advanced links, and the
-// danger zone.
+// manageData backs the Settings tab at /manage/:slug: the one settings form,
+// mail, the advanced links, sharing, and the danger zone. Site health (the
+// checklist, link check, validate) is on Overview.
 type manageData struct {
 	Chrome
 	Title            string
@@ -75,19 +81,13 @@ type manageData struct {
 	// the deployment sets one). Rendered verbatim into the copy-paste DNS
 	// instructions — see Server.cnameTarget for why it's per-site.
 	DNSCNAMETarget string
-	// Guide* back the "Is my site complete?" card — a deterministic, per-type
-	// content checklist (internal/guide). GuideTotal == 0 hides the card (a
-	// template that declares no guide).
-	GuideResults  []guide.Result
-	GuidePresent  int
-	GuideTotal    int
-	GuideComplete bool
-	// Links* back the "Links to other sites" card; LinksEnabled is false when the server runs no checker.
-	LinksEnabled  bool
-	LinksTotal    int
-	LinksOK       int
-	LinksProblems []linkcheck.Result
-	LinksStale    bool
+	// Mail* back the mail card: the super-admin-only switch, retention, and
+	// the addresses. The messages themselves are on the Inbox tab.
+	MailEnabled   bool
+	MailTTLHours  int
+	MailTTLs      []mailTTLChoice
+	MailAddresses []string
+	MXHost        string
 	// IsOwner gates the owner-only region: sharing, transfer, and delete.
 	// A collaborator reaching this page sees everything else — the routes
 	// behind those forms answer 403 either way, so this only keeps the page
@@ -156,7 +156,7 @@ func renderSetupNotes(notes string) template.HTML {
 // URL) shared by every tab of one site. Kept here rather than duplicated per
 // handler so the breadcrumb can't say one thing on Settings and another on
 // Inbox.
-func (s *sitesController) siteChrome(c *echo.Context, slug, title, active string) Chrome {
+func (s *Server) siteChrome(c *echo.Context, slug, title, active string) Chrome {
 	siteName := title
 	if siteName == "" {
 		siteName = slug
@@ -174,9 +174,8 @@ func (s *sitesController) siteChrome(c *echo.Context, slug, title, active string
 	}
 }
 
-// manageHandler renders the Settings tab: what the site is, the completeness
-// checklist, how it behaves, where it can be reached, and the destructive
-// actions. Visitor-submitted data lives on the Inbox tab instead — mixing an
+// manageHandler renders the Settings tab: how the site behaves, where it
+// can be reached, and the destructive actions. Visitor-submitted data lives on the Inbox tab instead — mixing an
 // inbox into a settings page meant the owner scrolled a submissions table to
 // reach a toggle, and read "delete this app permanently" on the way.
 func (s *sitesController) manageHandler(c *echo.Context) error {
@@ -196,28 +195,6 @@ func (s *sitesController) manageHandler(c *echo.Context) error {
 	if base != nil {
 		tmplLabel = base.Label
 		setupNotes = renderSetupNotes(base.SetupNotes)
-	}
-
-	// Deterministic per-type completeness checklist. Pass the base (type)
-	// template, not the functions-override EffectiveTemplate — guide items
-	// describe the site type, not its runtime capabilities.
-	report := guide.Evaluate(ctx, s.store, slug, base)
-
-	// Cache-only so the page never waits on third-party hosts; a stale answer kicks a background re-check, which is how link rot surfaces without a scheduler.
-	var links linkcheck.Report
-	if s.linkChecker != nil {
-		links, err = s.linkChecker.Cached(ctx, slug)
-		if err != nil {
-			slog.Warn("manage.linkcheck", "slug", slug, "err", err)
-		} else if links.Stale {
-			s.linkChecker.RefreshAsync(slug)
-		}
-	}
-	var linkProblems []linkcheck.Result
-	for _, r := range links.Results {
-		if r.Status != linkcheck.StatusOK {
-			linkProblems = append(linkProblems, r)
-		}
 	}
 
 	// Same predicate the requireSlugOwner gate enforces — deriving it from the
@@ -247,15 +224,11 @@ func (s *sitesController) manageHandler(c *echo.Context) error {
 		TemplateLabel:    tmplLabel,
 		SetupNotes:       setupNotes,
 		DNSCNAMETarget:   s.cnameTarget(slug),
-		GuideResults:     report.Results,
-		GuidePresent:     report.Present,
-		GuideTotal:       report.Total,
-		GuideComplete:    report.Complete(),
-		LinksEnabled:     s.linkChecker != nil,
-		LinksTotal:       len(links.Results),
-		LinksOK:          links.Count(linkcheck.StatusOK),
-		LinksProblems:    linkProblems,
-		LinksStale:       links.Stale,
+		MailEnabled:      meta.MailEnabled,
+		MailTTLHours:     int(meta.MailTTL().Hours()),
+		MailTTLs:         mailTTLChoices,
+		MailAddresses:    s.mailAddresses(slug, meta),
+		MXHost:           s.mailHost,
 		IsOwner:          isOwner,
 		OwnerEmail:       meta.OwnerID,
 		Collaborators:    meta.Collaborators,
@@ -299,8 +272,41 @@ func (s *sitesController) inboxHandler(c *echo.Context) error {
 		pendingPhotos, approvedPhotos = len(pending), approved
 	}
 
+	chrome := s.siteChrome(c, slug, meta.Title, "inbox")
+	var messages []mailstore.Message
+	var inboxes []string
+	filter := ""
+	if chrome.MailTab {
+		// A mail failure costs the mail section, not the form entries above it.
+		all, err := s.mail.List(ctx, slug, "", mailListLimit)
+		if err != nil {
+			slog.Warn("inbox.list_mail", "slug", slug, "err", err)
+		}
+		seen := map[string]bool{}
+		for _, m := range all {
+			if !seen[m.Inbox] {
+				seen[m.Inbox] = true
+				inboxes = append(inboxes, m.Inbox)
+			}
+		}
+		messages = all
+		if want, ok := mailstore.NormalizeInbox(c.QueryParam("address")); ok {
+			filter = want
+			messages = nil
+			for _, m := range all {
+				if m.Inbox == want {
+					messages = append(messages, m)
+				}
+			}
+		}
+	}
+
 	return s.render(c, "inbox", inboxData{
-		Chrome:         s.siteChrome(c, slug, meta.Title, "inbox"),
+		Chrome:         chrome,
+		MailMessages:   messages,
+		MailInboxes:    inboxes,
+		MailFilter:     filter,
+		MailAddress:    s.mailAddresses(slug, meta)[0],
 		Columns:        cols,
 		Rows:           rows,
 		TotalRows:      total,
@@ -314,4 +320,15 @@ func (s *sitesController) inboxHandler(c *echo.Context) error {
 		ApprovedPhotos: approvedPhotos,
 		PhotoQueueURL:  "/photos/" + slug,
 	})
+}
+
+// mailAddresses lists the catch-all address at each of the site's hosts, the
+// platform subdomain first.
+func (s *Server) mailAddresses(slug string, meta build.SiteMeta) []string {
+	addrs := make([]string, 0, 1+len(meta.Domains))
+	addrs = append(addrs, "anything@"+slug+"."+s.domain)
+	for _, d := range meta.Domains {
+		addrs = append(addrs, "anything@"+d)
+	}
+	return addrs
 }

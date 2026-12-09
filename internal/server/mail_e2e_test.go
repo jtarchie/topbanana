@@ -142,10 +142,13 @@ func TestMail_ReadAccessAndSandbox(t *testing.T) {
 	}
 	msgPath := "/mail/" + slug + "/m/signup/" + list[0].ID
 
-	status, _, body := r.get(t, "/mail/"+slug, ownerCookie)
+	// The list is a section of the Inbox tab; /mail/:slug only redirects there.
+	status, _, body := r.get(t, "/inbox/"+slug, ownerCookie)
 	if status != http.StatusOK || !strings.Contains(body, "Welcome aboard") {
 		t.Fatalf("owner list: %d", status)
 	}
+	assertMailSurfaces(t, r, slug, ownerCookie)
+
 	for _, p := range []string{"/mail/" + slug, msgPath, msgPath + "/html", msgPath + "/raw", "/mail/" + slug + "/m/other/" + list[0].ID} {
 		cookie := strangerCookie
 		if strings.Contains(p, "/m/other/") {
@@ -163,6 +166,28 @@ func TestMail_ReadAccessAndSandbox(t *testing.T) {
 
 	assertMailSandboxed(t, r, msgPath, ownerCookie)
 	assertDeleteCascadesMail(t, r, slug, ownerCookie)
+}
+
+// assertMailSurfaces: mail has no page of its own, so every surface that reports it must see the same message.
+func assertMailSurfaces(t *testing.T, r *mailRig, slug string, ownerCookie *http.Cookie) {
+	t.Helper()
+	// One list, four surfaces: every place that reports mail must see this message.
+	for path, want := range map[string]string{
+		"/apps":                              "1 mail, latest",
+		"/overview/" + slug:                  `href="/inbox/` + slug + `#mail-heading"`,
+		"/manage/" + slug:                    "Keep messages for",
+		"/inbox/" + slug + "?address=signup": "Welcome aboard",
+	} {
+		if status, _, body := r.get(t, path, ownerCookie); status != http.StatusOK || !strings.Contains(body, want) {
+			t.Errorf("%s: status %d, missing %q", path, status, want)
+		}
+	}
+	if _, _, body := r.get(t, "/inbox/"+slug+"?address=other", ownerCookie); strings.Contains(body, "Welcome aboard") {
+		t.Error("address filter did not narrow the mail list")
+	}
+	if status, h, _ := r.get(t, "/mail/"+slug, ownerCookie); status != http.StatusFound || h.Get("Location") != "/inbox/"+slug+"#mail-heading" {
+		t.Errorf("old list URL: got %d %q, want a redirect to the Inbox mail section", status, h.Get("Location"))
+	}
 }
 
 // assertMailSandboxed: mail HTML is attacker-authored, so it must never run script or touch the admin origin.

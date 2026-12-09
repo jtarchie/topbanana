@@ -60,7 +60,6 @@ func (s *sitesController) filesHandler(c *echo.Context) error {
 		return entries[i].Path < entries[j].Path
 	})
 
-	siteURL := s.siteURL(c, slug, "/")
 	rows := make([]fileRow, 0, len(entries))
 	var totalBytes int64
 	for _, e := range entries {
@@ -81,17 +80,8 @@ func (s *sitesController) filesHandler(c *echo.Context) error {
 	}
 
 	meta := s.build.ReadMeta(c.Request().Context(), slug)
-	siteName := meta.Title
-	if siteName == "" {
-		siteName = slug
-	}
 	return s.render(c, "files", filesView{
-		Chrome: Chrome{
-			Slug:     slug,
-			SiteName: siteName,
-			SiteURL:  siteURL,
-			Active:   "files",
-		},
+		Chrome:    s.siteChrome(c, slug, meta.Title, "manage"),
 		Rows:      rows,
 		TotalSize: formatSize(totalBytes),
 	})

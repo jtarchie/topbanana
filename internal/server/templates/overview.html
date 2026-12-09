@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="lemonade">
+<head>
+<title>Overview: {{ .SiteName }} — Top Banana</title>
+{{ template "head" . }}
+</head>
+<body class="min-h-screen flex flex-col bg-base-200">
+{{ template "brand" . }}
+{{ template "site_subnav" . }}
+<main class="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-8 space-y-6">
+
+  {{/* Flash values are SENTINELS mapped to copy here, never echoed text — a
+       crafted ?flash= link must not print its own words in a trusted banner. */}}
+  {{ if eq .Flash "links-checked" }}
+    <div class="alert alert-success" role="status"><span>Links checked.</span></div>
+  {{ end }}
+
+  {{/* Identity band: what this site is, where it lives, and how close it is
+       to done. A summary you read, not a task — so it is deliberately not a
+       card like the ones below it. */}}
+  <header aria-labelledby="site-name">
+    <div class="flex gap-3 items-start sm:items-center justify-between flex-wrap">
+      <div class="min-w-0">
+        <h1 id="site-name" class="text-2xl font-semibold tracking-tight break-words">
+          {{ if .Title }}{{ .Title }}{{ else }}<span class="font-mono">{{ .Slug }}</span>{{ end }}
+        </h1>
+        <div class="flex items-center flex-wrap gap-2 mt-2">
+          <a class="link link-primary font-mono text-sm break-all" href="{{ .SiteURL }}" target="_blank" rel="noopener">{{ .SiteURL }}</a>
+          <button type="button" class="btn btn-ghost btn-xs js-copy shrink-0" data-copy="{{ .SiteURL }}" data-copied-label="Copied!" aria-label="Copy site address">Copy</button>
+        </div>
+        <div class="flex items-center flex-wrap gap-2 mt-2">
+          {{ if .Private }}
+            <span class="badge badge-neutral gap-1">
+              <svg viewBox="0 0 24 24" class="h-3 w-3" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+              Private
+            </span>
+          {{ else }}
+            <span class="badge badge-success gap-1.5">
+              <span class="inline-block h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true"></span>
+              Live
+            </span>
+          {{ end }}
+          {{ if .TemplateLabel }}<span class="badge badge-ghost">{{ .TemplateLabel }} template</span>{{ end }}
+        </div>
+      </div>
+      {{ if gt .GuideTotal 0 }}
+      <a href="#guide-heading"
+         class="badge badge-lg shrink-0 whitespace-nowrap {{ if .GuideComplete }}badge-success{{ else }}badge-warning{{ end }}"
+         aria-label="{{ .GuidePresent }} of {{ .GuideTotal }} essentials present">
+        {{ if .GuideComplete }}✓ {{ end }}{{ .GuidePresent }} of {{ .GuideTotal }} essentials
+      </a>
+      {{ end }}
+    </div>
+  </header>
+
+
+  {{/* What visitors sent. Only the kinds this site can receive are listed, so
+       a brochure site shows nothing here instead of three permanent zeroes.
+       Every row is a link to where that thing is handled. */}}
+  {{ if or .FormsEnabled .PhotoWall .MailTab .Entries }}
+  <section aria-labelledby="activity-heading">
+    <h2 id="activity-heading" class="text-sm font-semibold uppercase tracking-wide text-base-content/70 px-1 mb-2">From visitors</h2>
+    <ul class="divide-y divide-base-300 border border-base-300 rounded-box overflow-hidden bg-base-100">
+      {{ if .PhotoWall }}
+      <li>
+        <a href="/photos/{{ .Slug }}" class="flex items-center gap-3 px-4 py-3 hover:bg-base-200 transition">
+          <div class="flex-1 text-sm font-medium">Photos awaiting review</div>
+          <span class="badge {{ if gt .PendingPhotos 0 }}badge-warning{{ else }}badge-ghost{{ end }}">{{ .PendingPhotos }}</span>
+          <span class="text-base-content/60" aria-hidden="true">→</span>
+        </a>
+      </li>
+      {{ end }}
+      {{ if or .FormsEnabled .Entries }}
+      <li>
+        <a href="/inbox/{{ .Slug }}" class="flex items-center gap-3 px-4 py-3 hover:bg-base-200 transition">
+          <div class="flex-1 text-sm font-medium">Entries</div>
+          <span class="badge {{ if gt .Entries 0 }}badge-primary{{ else }}badge-ghost{{ end }}">{{ .Entries }}</span>
+          <span class="text-base-content/60" aria-hidden="true">→</span>
+        </a>
+      </li>
+      {{ end }}
+      {{ if .MailTab }}
+      <li>
+        <a href="/inbox/{{ .Slug }}#mail-heading" class="flex items-center gap-3 px-4 py-3 hover:bg-base-200 transition">
+          <div class="flex-1">
+            <div class="text-sm font-medium">Mail</div>
+            {{ if .MailLatest }}<p class="text-xs text-base-content/70 mt-0.5">Latest {{ .MailLatest }}</p>{{ end }}
+          </div>
+          <span class="badge {{ if gt .Mail 0 }}badge-primary{{ else }}badge-ghost{{ end }}">{{ .Mail }}</span>
+          <span class="text-base-content/60" aria-hidden="true">→</span>
+        </a>
+      </li>
+      {{ end }}
+    </ul>
+  </section>
+  {{ end }}
+
+  {{ if gt .GuideTotal 0 }}
+    <section class="card bg-base-100 border border-base-300" aria-labelledby="guide-heading">
+      <div class="card-body">
+        <h2 id="guide-heading" class="card-title text-lg">Is my site complete?</h2>
+        <p class="text-sm text-base-content/70">
+          A quick checklist for a credible {{ if .TemplateLabel }}{{ .TemplateLabel }}{{ else }}site{{ end }}. These checks read your pages directly, with no AI and nothing hidden.
+        </p>
+        {{/* Missing items first — they're the call to action — then the
+             passes, compacted, so the work-left reads at a glance. */}}
+        <ul class="divide-y divide-base-300 border border-base-300 rounded-box mt-2 overflow-hidden">
+          {{ range .GuideResults }}{{ if not .Present }}
+          <li class="flex items-start gap-3 px-4 py-3 bg-warning/10">
+            <span class="mt-0.5 shrink-0 text-base text-warning" aria-hidden="true">✗</span>
+            <div class="flex-1 min-w-0">
+              <div class="text-sm font-medium">{{ .Item.Label }}<span class="sr-only"> — missing</span></div>
+              <p class="text-xs text-base-content/70 mt-0.5">{{ .Item.Why }}</p>
+              <p class="text-xs text-base-content/80 mt-1">{{ .Item.How }}</p>
+              <a href="{{ .WorkspaceURL }}" class="link link-primary text-xs font-medium mt-1 inline-block">Add this in the editor →</a>
+            </div>
+          </li>
+          {{ end }}{{ end }}
+          {{ range .GuideResults }}{{ if .Present }}
+          <li class="flex items-center gap-3 px-4 py-2.5">
+            <span class="shrink-0 text-base text-success" aria-hidden="true">✓</span>
+            <div class="text-sm text-base-content/80 min-w-0">{{ .Item.Label }}<span class="sr-only"> — present</span></div>
+          </li>
+          {{ end }}{{ end }}
+        </ul>
+      </div>
+    </section>
+  {{ end }}
+
+  {{ if and .LinksEnabled (gt .LinksTotal 0) }}
+    <section class="card bg-base-100 border border-base-300" aria-labelledby="links-heading">
+      <div class="card-body">
+        <div class="flex items-start justify-between gap-3 flex-wrap">
+          <h2 id="links-heading" class="card-title text-lg">Links to other sites</h2>
+          <form method="POST" action="/manage/{{ .Slug }}/links">
+            <button type="submit" class="btn btn-sm">Check now</button>
+          </form>
+        </div>
+        <p class="text-sm text-base-content/70">
+          We open every link, image, and video on your pages that points at another website, the way a visitor would. {{ .LinksOK }} of {{ .LinksTotal }} work.
+          {{ if .LinksStale }}Some answers are being refreshed now; reload in a minute.{{ end }}
+        </p>
+        {{ if .LinksProblems }}
+        <ul class="divide-y divide-base-300 border border-base-300 rounded-box mt-2 overflow-hidden">
+          {{ range .LinksProblems }}
+          <li class="flex items-start gap-3 px-4 py-3 {{ if eq .Status "dead" }}bg-warning/10{{ end }}">
+            <span class="badge badge-sm shrink-0 mt-0.5 {{ if eq .Status "dead" }}badge-warning{{ else }}badge-ghost{{ end }}">
+              {{- if eq .Status "dead" }}Broken{{ else if eq .Status "suspect" }}Couldn't reach{{ else if eq .Status "unverified" }}Can't verify{{ else }}Not checked yet{{ end -}}
+            </span>
+            <div class="flex-1 min-w-0">
+              <a class="link text-sm font-mono break-all" href="{{ .URL }}" target="_blank" rel="noopener noreferrer">{{ .URL }}</a>
+              {{ if .Reason }}<p class="text-xs text-base-content/70 mt-0.5">{{ .Reason }}{{ if eq .Status "unverified" }}. Open it yourself to confirm{{ end }}</p>{{ end }}
+              <p class="text-xs text-base-content/70 mt-0.5">On {{ range $i, $p := .Pages }}{{ if $i }}, {{ end }}{{ $p }}{{ end }}</p>
+            </div>
+          </li>
+          {{ end }}
+        </ul>
+        {{ end }}
+      </div>
+    </section>
+  {{ end }}
+
+  {{/* Validate runs the deterministic lint pass and auto-fixes what it can,
+       without spending an agent run. It redirects to the editor with a flash:
+       when something does need the agent, that is where the run shows. */}}
+  <form method="POST" action="/apps/{{ .Slug }}/lint" class="action-row">
+    <div class="flex-1 min-w-[15rem]">
+      <div class="text-sm font-medium">Validate site</div>
+      <p class="text-xs text-base-content/70 mt-1.5">Check every page for broken links, missing titles, and other integrity problems. Fixes what it safely can.{{ if .LastEdited }} Last edited {{ .LastEdited }}.{{ end }}</p>
+    </div>
+    <button type="submit" class="btn btn-sm btn-outline">Validate</button>
+  </form>
+</main>
+{{ template "footer" . }}
+{{ template "copy_js" . }}
+</body>
+</html>

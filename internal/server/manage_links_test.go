@@ -50,7 +50,7 @@ func TestManagePage_LinksCard(t *testing.T) {
 	withChecker := func(d *server.Deps) { d.LinkChecker = linkcheck.New(st) }
 	handler := buildServerWithRunnerAndInfo(t, st, snapSvc, &stubRunner{}, server.SystemInfo{}, withChecker)
 
-	body := getManage(t, handler, slug)
+	body := getOverview(t, handler, slug)
 	for _, want := range []string{"Links to other sites", "1 of 2 work", "Broken", dead, "the domain does not exist", "On index.html"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("links card missing %q", want)
@@ -65,12 +65,12 @@ func TestManagePage_LinksCard(t *testing.T) {
 	req.AddCookie(testSessionCookie)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/manage/"+slug+"?flash=") {
+	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/overview/"+slug+"?flash=links-checked") {
 		t.Fatalf("POST links: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 
 	// No checker configured: the card is absent, not an empty shell.
-	plain := getManage(t, buildServerWithRunner(t, st, snapSvc, &stubRunner{}), slug)
+	plain := getOverview(t, buildServerWithRunner(t, st, snapSvc, &stubRunner{}), slug)
 	if strings.Contains(plain, "Links to other sites") {
 		t.Error("links card must be hidden when the server runs no checker")
 	}
