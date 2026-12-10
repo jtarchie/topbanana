@@ -96,6 +96,7 @@ func TestIsolatedEmbeds(t *testing.T) {
 	slug := storetest.FreshSlug(t, "lintiso")
 	page := a11yPage(`<h1>Shop</h1>
 <script async src="https://js.stripe.com/v3/buy-button.js"></script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 <img src="https://example.com/a.png" alt="a">
 <img src="assets/local.png" alt="b">
 <a href="https://example.com/">a plain link is not an embed</a>`)

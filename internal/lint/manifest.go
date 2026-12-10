@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"path"
 	"strings"
 
@@ -138,6 +139,15 @@ var isolatedEmbedAttrs = map[string]string{
 	"script": "src", "img": "src", "iframe": "src", "video": "src", "audio": "src", "source": "src", "embed": "src",
 }
 
+// isolationSafeHosts are third parties checked to work inside an isolated page: the script is served with
+// Cross-Origin-Resource-Policy: cross-origin and the widget still issues a token. Stripe is unchecked, so it still warns.
+var isolationSafeHosts = map[string]bool{"challenges.cloudflare.com": true}
+
+func isolationSafeHost(src string) bool {
+	u, err := url.Parse(src)
+	return err == nil && isolationSafeHosts[strings.ToLower(u.Hostname())]
+}
+
 // IsolatedEmbeds reports the cross-origin resources on a site served with
 // Cross-Origin-Embedder-Policy: require-corp. Separate from App because only
 // the caller knows the site's settings; a warning, never a gate, because the
@@ -167,7 +177,7 @@ func IsolatedEmbeds(ctx context.Context, s *store.Store, slug string) []Error {
 				return
 			}
 			src := strings.TrimSpace(attrVal(n, attr))
-			if !isExternalResource(src) {
+			if !isExternalResource(src) || isolationSafeHost(src) {
 				return
 			}
 			errs = append(errs, Error{File: file, Kind: KindIsolatedEmbed, Message: fmt.Sprintf(

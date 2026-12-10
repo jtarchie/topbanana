@@ -127,9 +127,9 @@ A **threaded** build needs `SharedArrayBuffer`, which browsers only grant a
 cross-origin-isolated page. `configure_site(cross_origin_isolated=true)` (or the
 Settings toggle) sends `Cross-Origin-Opener-Policy: same-origin` and
 `Cross-Origin-Embedder-Policy: require-corp` on every response from the site.
-It is opt-in because COEP blocks cross-origin embeds that do not opt in — the
-Stripe and Turnstile scripts included; `lint_site` warns about those on an
-isolated site. The canvas editor's `/s/` preview is never isolated (its document
+It is opt-in because COEP blocks cross-origin embeds whose host does not opt in;
+`lint_site` warns about those on an isolated site. Turnstile works isolated and
+is exempt; the Stripe embeds are untested. The canvas editor's `/s/` preview is never isolated (its document
 is sandboxed to an opaque origin), so a threaded build must fall back to one
 thread there.
 
