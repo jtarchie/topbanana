@@ -425,3 +425,30 @@ func TestProtectedResourceMetadata_MatchesAdvertisedURL(t *testing.T) {
 		}
 	}
 }
+
+// Go's oauth2 client presents a public client's id in a Basic header first,
+// and the code is single-use, so that first form has to work.
+func TestMCPTokenHandler_ClientIDInBasicHeader(t *testing.T) {
+	s := newOAuthTestServer(t)
+	verifier, challenge := pkcePair()
+	clientID := registerTestClient(t, s)
+	code, err := s.st.newCode(context.Background(), "user@example.com", clientID, "https://cb.example/done", challenge)
+	if err != nil {
+		t.Fatalf("newCode: %v", err)
+	}
+
+	form := url.Values{
+		"grant_type": {"authorization_code"}, "code": {code},
+		"redirect_uri": {"https://cb.example/done"}, "code_verifier": {verifier},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth(url.QueryEscape(clientID), "")
+	rec := httptest.NewRecorder()
+	e := echo.New()
+	s.Mount(e)
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+}

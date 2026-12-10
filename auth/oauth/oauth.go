@@ -716,6 +716,26 @@ func (s *Server) tokenHandler(c *echo.Context) error {
 	}
 }
 
+// tokenClientID reads the public client's id from the form or, failing that,
+// from an HTTP Basic header with an empty secret. Go's oauth2 package (so the
+// Go MCP SDK) tries the header first when the metadata offers only "none", and
+// the code is spent by that first try, so its retry in the form cannot recover.
+func tokenClientID(c *echo.Context) string {
+	if id := c.FormValue("client_id"); id != "" {
+		return id
+	}
+	user, _, ok := c.Request().BasicAuth()
+	if !ok {
+		return ""
+	}
+	// RFC 6749 §2.3.1: the id is form-encoded before it is base64'd.
+	id, err := url.QueryUnescape(user)
+	if err != nil {
+		return user
+	}
+	return id
+}
+
 func (s *Server) exchangeCode(c *echo.Context) error {
 	ctx := c.Request().Context()
 	ac, ok, err := s.st.takeCode(ctx, c.FormValue("code"))
@@ -730,7 +750,7 @@ func (s *Server) exchangeCode(c *echo.Context) error {
 	if !ok {
 		return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
 	}
-	clientID := c.FormValue("client_id")
+	clientID := tokenClientID(c)
 	if ac.ClientID != clientID || ac.RedirectURI != c.FormValue("redirect_uri") {
 		return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
 	}
@@ -745,7 +765,7 @@ func (s *Server) exchangeCode(c *echo.Context) error {
 
 func (s *Server) exchangeRefresh(c *echo.Context) error {
 	ctx := c.Request().Context()
-	clientID := c.FormValue("client_id")
+	clientID := tokenClientID(c)
 	rec, ok, err := s.st.redeemRefresh(ctx, c.FormValue("refresh_token"), clientID)
 
 	if errors.Is(err, errRefreshReused) {
