@@ -63,7 +63,7 @@ Discovery & files:
 | `get_site` | Metadata (including any custom domains) + file list for one site. |
 | `read_file` | Read a file from a site. |
 | `write_file` | Create/overwrite a **text** file — HTML pages and text assets like `favicon.svg` (content type inferred from the extension). Returns the page URL + a lint nudge. |
-| `create_upload_ticket` | Get a short-lived URL to `curl` a **binary** image (png/jpg/gif/webp) to; see below. |
+| `create_upload_ticket` | Get a short-lived URL to `curl` a **binary** image (png/jpg/gif/webp), a `.wasm` module, or a large text asset to; see below. |
 | `list_files` | List file paths in a site. |
 | `delete_file` | Delete a page or asset. |
 
@@ -87,7 +87,7 @@ Settings, lint & data:
 
 | Tool | Purpose |
 | --- | --- |
-| `configure_site` | Update `title` / `description` / `private` / `enable_functions` / `enable_public_api` (only the fields you pass). |
+| `configure_site` | Update `title` / `description` / `private` / `enable_functions` / `enable_public_api` / `cross_origin_isolated` (only the fields you pass). |
 | `lint_site` | Compile + self-host `/app.css` and run the deterministic checks; returns structured `problems` (`file`/`message`/`kind`/`autofixable`). This is what **publishes** the stylesheet. |
 | `list_submissions` | Read a site's captured form/KV entries (newest-first, capped). |
 | `list_runs` / `get_run_transcript` | Read-only transcripts of prior web-UI builds/edits. |
@@ -104,10 +104,39 @@ image to millions of tokens and land the base64 *text* in the bucket. Instead:
    own domain plus a copy-paste `curl` recipe.
 2. The agent `curl -X POST --data-binary @file "<upload_url>?filename=logo.png"`.
 3. The server verifies the signed ticket, caps the size, **sniffs and
-   allowlists** the real content type (`{jpeg,png,gif,webp,svg}` — a declared
-   type is never trusted), stores it under `assets/`, and best-effort captions
-   it. The response gives the authoritative `assets/<name>` path to drop into
-   `<img src="…">`.
+   allowlists** the real content type (`{jpeg,png,gif,webp,svg,wasm}` — a
+   declared type is never trusted), stores it under `assets/`, and best-effort
+   captions images. The response gives the authoritative `assets/<name>` path
+   to drop into `<img src="…">`.
+
+The ticket also takes **text assets** (the extensions `write_file` accepts),
+for files too large to send comfortably as a tool argument — a bundler's or
+Emscripten's `.js`. Text has no magic number, so there the filename's extension
+decides the type, and the body must be valid UTF-8 with no NUL bytes. That is no
+wider than `write_file`.
+
+### WebAssembly and installable apps
+
+A wasm build is two uploads: the `.wasm` module and its loader `.js`, both
+through the ticket, landing side by side in `assets/` under their own names (an
+upload of the same name overwrites). They are served as `application/wasm` and
+`text/javascript`, gzipped, and revalidated by ETag, so a returning visitor
+gets a 304 rather than the module again.
+
+A **threaded** build needs `SharedArrayBuffer`, which browsers only grant a
+cross-origin-isolated page. `configure_site(cross_origin_isolated=true)` (or the
+Settings toggle) sends `Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp` on every response from the site.
+It is opt-in because COEP blocks cross-origin embeds that do not opt in — the
+Stripe and Turnstile scripts included; `lint_site` warns about those on an
+isolated site. The canvas editor's `/s/` preview is never isolated (its document
+is sandboxed to an opaque origin), so a threaded build must fall back to one
+thread there.
+
+A web app manifest is written with `write_file` as `.webmanifest` (served as
+`application/manifest+json`) or `.json`. `lint_site` checks that it parses and
+that its `icons`, `screenshots`, `shortcuts` and `start_url` name files the site
+has.
 
 The ticket is an HS256 JWT signed with `MCP_SECRET` but pinned to the
 `upload-ticket` audience (so it's not interchangeable with an MCP bearer token),

@@ -31,32 +31,34 @@ type siteRegistry struct {
 	store *store.Store
 	build *build.Service
 
-	mu           sync.RWMutex
-	domainIndex  map[string]string
-	slugIndex    map[string]bool
-	ownerIndex   map[string]string
-	collabIndex  map[string][]string
-	privateIndex map[string]bool
-	mailIndex    map[string]time.Duration // slug → retention, present only while mail is enabled
+	mu            sync.RWMutex
+	domainIndex   map[string]string
+	slugIndex     map[string]bool
+	ownerIndex    map[string]string
+	collabIndex   map[string][]string
+	privateIndex  map[string]bool
+	isolatedIndex map[string]bool
+	mailIndex     map[string]time.Duration // slug → retention, present only while mail is enabled
 }
 
 // newSiteRegistry returns an empty registry; call initialRebuildIndexes (or
 // rebuildIndexes) to populate it from the bucket.
 func newSiteRegistry(st *store.Store, b *build.Service) *siteRegistry {
 	return &siteRegistry{
-		store:        st,
-		build:        b,
-		domainIndex:  map[string]string{},
-		slugIndex:    map[string]bool{},
-		ownerIndex:   map[string]string{},
-		collabIndex:  map[string][]string{},
-		privateIndex: map[string]bool{},
-		mailIndex:    map[string]time.Duration{},
+		store:         st,
+		build:         b,
+		domainIndex:   map[string]string{},
+		slugIndex:     map[string]bool{},
+		ownerIndex:    map[string]string{},
+		collabIndex:   map[string][]string{},
+		privateIndex:  map[string]bool{},
+		isolatedIndex: map[string]bool{},
+		mailIndex:     map[string]time.Duration{},
 	}
 }
 
-// rebuildIndexes scans all sites and rebuilds all five indexes (domain → slug,
-// slug existence, owner, collaborators, privacy) in one sweep. Called after any
+// rebuildIndexes scans all sites and rebuilds every index (domain → slug,
+// slug existence, owner, collaborators, privacy, isolation, mail) in one sweep. Called after any
 // settings save that changes Domains, ownership, collaborators, or privacy. Returns an error so the initial
 // startup rebuild can retry; runtime callers (settings handlers) just log and
 // continue — a stale index there only delays the next refresh.
@@ -70,6 +72,7 @@ func (r *siteRegistry) rebuildIndexes(ctx context.Context) error {
 	owners := make(map[string]string, len(apps))
 	collabs := make(map[string][]string, len(apps))
 	privates := make(map[string]bool, len(apps))
+	isolated := map[string]bool{}
 	mails := map[string]time.Duration{}
 	for _, slug := range apps {
 		slugs[slug] = true
@@ -82,6 +85,9 @@ func (r *siteRegistry) rebuildIndexes(ctx context.Context) error {
 		}
 		if meta.Private {
 			privates[slug] = true
+		}
+		if meta.CrossOriginIsolated {
+			isolated[slug] = true
 		}
 		if meta.MailEnabled {
 			mails[slug] = meta.MailTTL()
@@ -100,6 +106,7 @@ func (r *siteRegistry) rebuildIndexes(ctx context.Context) error {
 	r.ownerIndex = owners
 	r.collabIndex = collabs
 	r.privateIndex = privates
+	r.isolatedIndex = isolated
 	r.mailIndex = mails
 	r.mu.Unlock()
 	slog.Info("site_index.rebuilt", "domains", len(idx), "slugs", len(slugs), "owners", len(owners), "shared", len(collabs), "private", len(privates))
@@ -123,6 +130,14 @@ func (r *siteRegistry) isPrivate(slug string) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.privateIndex[slug]
+}
+
+// isIsolated reports whether the slug opted in to cross-origin isolation.
+// Read on every site hit, hence indexed like isPrivate.
+func (r *siteRegistry) isIsolated(slug string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.isolatedIndex[slug]
 }
 
 // setOwner refreshes a single slug's owner without rebuilding the whole

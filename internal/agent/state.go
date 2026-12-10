@@ -150,7 +150,7 @@ func validateHTMLPath(p string) error {
 // validateEditPath gates the tools that read and rewrite an existing file:
 // read_file, edit_file, replace_lines, insert_at_line. Wider than
 // validateHTMLPath by the hand-maintainable text assets a site can link
-// same-origin (.css .js .svg .md .txt .json .xml), because a site authored
+// same-origin (.css .js .svg .md .txt .json .xml .webmanifest), because a site authored
 // over MCP can carry its own stylesheet — and until this gate widened, the
 // build agent could neither see nor fix the file actually deciding how the
 // page renders. It would edit markup that an unlayered author rule silently

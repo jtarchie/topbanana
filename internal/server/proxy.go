@@ -70,18 +70,22 @@ func (s *Server) proxyHandler(c *echo.Context, slug string) error {
 			continue
 		}
 
-		c.Response().Header().Set("ETag", obj.ETag)
-		setProxyCacheHeaders(c)
+		ct := resolveContentType(obj.ContentType, candidate)
+		isHTML := strings.HasPrefix(ct, "text/html")
 
-		if c.Request().Header.Get("If-None-Match") == obj.ETag {
+		c.Response().Header().Set("ETag", obj.ETag)
+		// A private site's files stay out of the disk cache entirely, as before.
+		setProxyCacheHeaders(c, isHTML || s.registry.isPrivate(slug))
+
+		// A CDN or a compressing hop hands the validator back weakened (W/"…"); it still names the same object.
+		if strings.TrimPrefix(c.Request().Header.Get("If-None-Match"), "W/") == obj.ETag {
 			return c.NoContent(http.StatusNotModified) //nolint:wrapcheck
 		}
 		if match := c.Request().Header.Get("If-Match"); match != "" && match != obj.ETag {
 			return c.NoContent(http.StatusPreconditionFailed) //nolint:wrapcheck
 		}
 
-		ct := resolveContentType(obj.ContentType, candidate)
-		if strings.HasPrefix(ct, "text/html") {
+		if isHTML {
 			return s.serveHTMLPage(c, slug, candidate, obj.Content, http.StatusOK)
 		}
 		return c.Blob(http.StatusOK, ct, []byte(obj.Content)) //nolint:wrapcheck
@@ -107,21 +111,33 @@ func (s *Server) serveSiteNotFound(c *echo.Context, slug string) error {
 	if obj.Content == "" {
 		return notFound()
 	}
-	setProxyCacheHeaders(c)
+	setProxyCacheHeaders(c, true)
 	return s.serveHTMLPage(c, slug, notFoundPage, obj.Content, http.StatusNotFound)
 }
 
 // setProxyCacheHeaders picks cache headers for static-proxy responses based
 // on whether we're serving the main app subdomain (admin previewing — always
 // fresh) or a custom domain (cacheable, since a CDN sits in front).
-func setProxyCacheHeaders(c *echo.Context) {
+//
+// On the platform host "fresh" means two different things. A page is spliced
+// per viewer (the owner's toolbar) under one ETag, so it must never be reused:
+// no-store. An asset is the stored bytes and nothing else, so it may be kept
+// and revalidated — no-cache still asks every time, but a 304 answers instead
+// of the whole file, which is the difference between a game's wasm module
+// downloading once and downloading on every visit. perViewer is the page case,
+// and every file of a private site.
+func setProxyCacheHeaders(c *echo.Context, perViewer bool) {
 	h := c.Response().Header()
 	if c.Get("custom_domain") == true {
 		h.Set("Cache-Control", "public, max-age=300, s-maxage=3600")
 		h.Set("Vary", "Accept-Encoding")
 		return
 	}
-	h.Set("Cache-Control", "no-store")
+	if perViewer {
+		h.Set("Cache-Control", "no-store")
+		return
+	}
+	h.Set("Cache-Control", "private, no-cache")
 }
 
 // resolveContentType prefers the type recorded with the object. When that's

@@ -31,7 +31,7 @@ type createUploadTicketInput struct {
 func (s *Server) registerCreateUploadTicket(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "create_upload_ticket",
-		Description: "Get a short-lived URL to upload a binary image (png/jpg/gif/webp) to a site you own, then curl the file to it — base64 through write_file does not work for binary. SVG and text use write_file directly. The asset is stored under assets/ and best-effort auto-captioned; use the returned path in <img src=\"assets/...\">. Run lint_site afterward.",
+		Description: "Get a short-lived URL to upload a file to a site you own, then curl the file to it: a binary image (png/jpg/gif/webp), a WebAssembly module (.wasm), or a text asset too large to send comfortably through write_file (a bundled .js, say — same extensions write_file accepts, picked from the filename). Base64 through write_file does not work for binary. The file is stored as assets/<name>, overwriting an upload of the same name, so a script and the .wasm it loads sit side by side — but the name is normalized (lowercased, anything outside [a-z0-9_-] in the stem becomes a dash, so x.worker.js is stored as x-worker.js): keep names simple when one file loads another by name, and trust the returned path; images are best-effort auto-captioned. Use the returned path (<img src=\"assets/...\">, <script src=\"assets/...\">). Run lint_site afterward.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createUploadTicketInput) (*mcp.CallToolResult, any, error) {
 		user, err := s.mcpUserAndAuthorize(ctx, in.Slug)
 		if err != nil {
@@ -49,7 +49,7 @@ func (s *Server) registerCreateUploadTicket(srv *mcp.Server) {
 			"expires_in_seconds": int(auth.UploadTicketTTL.Seconds()),
 			"accepted_types":     acceptedAssetTypes(),
 			"curl":               uploadTicketCurl(uploadURL, in.Filename),
-			"next":               "after uploading, embed the returned path with <img src=\"assets/...\"> via edit_file, then run lint_site",
+			"next":               "after uploading, reference the returned path from a page (<img src=\"assets/...\">, <script src=\"assets/...\">) via edit_file, then run lint_site",
 		})
 	})
 }
@@ -72,7 +72,8 @@ func uploadTicketCurl(uploadURL, filename string) string {
 }
 
 // acceptedAssetTypes lists the sniffed MIME types the upload endpoint accepts,
-// sorted for a stable result.
+// sorted for a stable result. Text assets ride on their extension instead and
+// are described in the tool's own text.
 func acceptedAssetTypes() []string {
 	out := make([]string, 0, len(allowedAssetTypes))
 	for ct := range allowedAssetTypes {

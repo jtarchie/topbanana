@@ -62,6 +62,12 @@ type SiteMeta struct {
 	// (and any custom domains) return 404 to everyone except the owner and
 	// super admins.
 	Private bool `json:"private,omitempty"`
+	// CrossOriginIsolated serves the site with COOP same-origin + COEP
+	// require-corp, which is what browsers demand before handing a page
+	// SharedArrayBuffer (threaded WebAssembly). Opt-in: COEP blocks every
+	// cross-origin embed that doesn't send CORP/CORS, so it breaks ordinary
+	// third-party widgets.
+	CrossOriginIsolated bool `json:"cross_origin_isolated,omitempty"`
 	// Collaborators are additional users with full working access to this
 	// site: everything the owner can do except delete it, transfer it, or
 	// change this list. Ownership stays a scalar on purpose — OwnerID is the

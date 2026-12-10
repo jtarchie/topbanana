@@ -172,6 +172,7 @@ var warningKinds = map[Kind]bool{
 	KindLandmarkMain:         true,
 	KindPositiveTabindex:     true,
 	KindNestedInteractive:    true,
+	KindIsolatedEmbed:        true,
 }
 
 // Severity reports whether this error blocks a build.
@@ -228,6 +229,7 @@ func App(ctx context.Context, s *store.Store, slug string, tmpl *templates.SiteT
 	var pages []pageInfo
 	factsByPage := map[string]jsFacts{}
 	var fnLiterals []string
+	var manifests []string
 	sizingRules := collectAuthorSizingRules(ctx, s, slug, files)
 	for _, file := range files {
 		switch {
@@ -244,6 +246,7 @@ func App(ctx context.Context, s *store.Store, slug string, tmpl *templates.SiteT
 			}
 			pi := collectPageInfo(file, doc)
 			pages = append(pages, pi)
+			manifests = append(manifests, manifestLinks(pi, lc)...)
 			facts := collectJSFacts(file, pi.scripts)
 			factsByPage[file] = facts
 			errs = append(errs, checkHTMLLinks(file, doc, lc)...)
@@ -260,20 +263,13 @@ func App(ctx context.Context, s *store.Store, slug string, tmpl *templates.SiteT
 			errs = append(errs, checkAccessibleNames(pi, facts)...)
 			errs = append(errs, checkPageStructure(pi)...)
 		case strings.HasSuffix(file, ".js"):
-			// JS files are allowed under functions/ only — JSFile rejects
-			// .js files anywhere else. The agent's path validation also
-			// blocks this, but we double-check here so a hand-edited site
-			// can't smuggle JS into HTML paths.
-			obj, err := s.Read(ctx, slug, file)
-			if err != nil || obj.Content == "" {
-				errs = append(errs, Error{File: file, Message: "could not read file"})
-				continue
-			}
-			errs = append(errs, JSFile(file, obj.Content)...)
-			fnLiterals = append(fnLiterals, jsFileLiterals(file, obj.Content)...)
+			scriptErrs, lits := lintScript(ctx, s, slug, file)
+			errs = append(errs, scriptErrs...)
+			fnLiterals = append(fnLiterals, lits...)
 		}
 	}
 	errs = append(errs, checkStylesheetURLs(ctx, s, slug, files, lc)...)
+	errs = append(errs, checkManifests(ctx, s, slug, files, manifests, lc)...)
 
 	// Cross-page checks (a fragment can target an id on another page; titles
 	// must be unique across the site; a page may be referenced from anywhere)
@@ -296,6 +292,28 @@ func App(ctx context.Context, s *store.Store, slug string, tmpl *templates.SiteT
 	}
 
 	return errs
+}
+
+// lintScript handles one .js file. Only functions/ holds server-side handlers,
+// and only those are judged: a .js anywhere else is a script the site serves to
+// browsers (its own /app.js, an uploaded WebAssembly loader), and the sandbox
+// rules — no Worker, no SharedArrayBuffer, must export a handler — describe a
+// different runtime and would fail every one of them. Both kinds are still
+// mined for string literals, since a page reached only from a script is
+// referenced.
+func lintScript(ctx context.Context, s *store.Store, slug, file string) (errs []Error, literals []string) {
+	isFunction := strings.HasPrefix(file, functionsDir)
+	obj, err := s.Read(ctx, slug, file)
+	if err != nil || obj.Content == "" {
+		if isFunction {
+			errs = append(errs, Error{File: file, Message: "could not read file"})
+		}
+		return errs, nil
+	}
+	if isFunction {
+		errs = JSFile(file, obj.Content)
+	}
+	return errs, jsFileLiterals(file, obj.Content)
 }
 
 // collectAuthorSizingRules gathers the fixed width/height rules from every

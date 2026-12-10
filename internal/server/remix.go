@@ -79,7 +79,9 @@ func (s *sitesController) remixHandler(c *echo.Context) error {
 		Description:      srcMeta.Description,
 		EnablesFunctions: srcMeta.EnablesFunctions,
 		EnablesPublicAPI: srcMeta.EnablesPublicAPI,
-		OwnerID:          caller.Email,
+		// Carried: a threaded build copied without it silently loses its threads.
+		CrossOriginIsolated: srcMeta.CrossOriginIsolated,
+		OwnerID:             caller.Email,
 		// Domains and Private intentionally not carried — a remix is a
 		// new site that has to claim its own hostnames and visibility.
 	}

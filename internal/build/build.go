@@ -507,7 +507,12 @@ func (svc *Service) emitFailure(slug string, err error) {
 // a "force re-lint" endpoint) can ask for the same checks the build retry
 // loop uses, without invoking the agent.
 func (svc *Service) Lint(ctx context.Context, slug string, tmpl *templates.SiteTemplate) []lint.Error {
-	return lint.App(ctx, svc.store, slug, tmpl)
+	errs := lint.App(ctx, svc.store, slug, tmpl)
+	// The one check that needs a site setting rather than the site's files.
+	if svc.ReadMeta(ctx, slug).CrossOriginIsolated {
+		errs = append(errs, lint.IsolatedEmbeds(ctx, svc.store, slug)...)
+	}
+	return errs
 }
 
 // AutoFix applies the in-code fixes for deterministically fixable lint errors

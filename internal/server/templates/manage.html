@@ -76,6 +76,14 @@
               <span class="block text-xs text-base-content/60">Hides the site from the public web. Only you (and super admins) can open it.</span>
             </span>
           </label>
+
+          <label class="flex items-start gap-3 cursor-pointer py-2 border-t border-base-200">
+            <input type="checkbox" name="cross_origin_isolated" {{ if .Isolated }}checked{{ end }} class="toggle toggle-primary shrink-0 mt-0.5">
+            <span class="text-sm">
+              <span class="font-medium">Isolate this site for multi-threaded apps</span>
+              <span class="block text-xs text-base-content/60">Off by default. Needed by games and tools built with threaded WebAssembly. Embeds from other websites (maps, videos, payment buttons) stop loading while this is on.</span>
+            </span>
+          </label>
         </div>
 
         {{/* Custom web address — folded by default; the summary shows whether

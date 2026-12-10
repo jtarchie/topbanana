@@ -340,10 +340,12 @@ var textAssetExts = map[string]bool{
 	".txt":  true,
 	".json": true,
 	".xml":  true,
+	// A web app manifest is JSON under its registered extension.
+	".webmanifest": true,
 }
 
-// binaryAssetExts are the image types that reach a site through the upload
-// ticket rather than a text write. They can't be *written* here, but they can
+// binaryAssetExts are the binary types (images, WebAssembly) that reach a site
+// through the upload ticket rather than a text write. They can't be *written* here, but they can
 // be deleted — a delete gate that only knew about text would strand every
 // uploaded image on the site forever.
 var binaryAssetExts = map[string]bool{
@@ -353,6 +355,7 @@ var binaryAssetExts = map[string]bool{
 	".gif":  true,
 	".webp": true,
 	".ico":  true,
+	".wasm": true,
 }
 
 // ValidateHTMLPath gates every tool that writes/edits HTML. Rejects anything
@@ -491,7 +494,7 @@ func checkHTMLPathExtension(p string) error {
 func checkTextPathExtension(p string) error {
 	ext := strings.ToLower(path.Ext(p))
 	if !textAssetExts[ext] {
-		return fmt.Errorf("path %q has unsupported extension %q (allowed: %s)", p, ext, textAssetExtList())
+		return fmt.Errorf("path %q has unsupported extension %q (allowed: %s)", p, ext, TextAssetExtList())
 	}
 	return nil
 }
@@ -504,9 +507,9 @@ func checkDeletePathExtension(p string) error {
 	return nil
 }
 
-// textAssetExtList renders the allowed extensions in a stable order for error
+// TextAssetExtList renders the allowed extensions in a stable order for error
 // messages, so an agent that guesses wrong is told exactly what to use.
-func textAssetExtList() string {
+func TextAssetExtList() string {
 	exts := make([]string, 0, len(textAssetExts))
 	for ext := range textAssetExts {
 		exts = append(exts, ext)
@@ -634,6 +637,9 @@ var explicitContentTypes = map[string]string{
 	".md":   "text/markdown; charset=utf-8",
 	".txt":  "text/plain; charset=utf-8",
 	".xml":  "application/xml",
+	// Not in Go's builtin table; browsers accept JSON here but the registered type is what installability audits look for.
+	".webmanifest": "application/manifest+json",
+	".wasm":        "application/wasm",
 }
 
 // GrepMatch is one literal-substring hit: the file, its 1-indexed line, and a

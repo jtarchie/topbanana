@@ -173,17 +173,25 @@ func TestSetProxyCacheHeaders(t *testing.T) {
 	t.Run("custom domain is publicly cacheable", func(t *testing.T) {
 		c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder())
 		c.Set("custom_domain", true)
-		setProxyCacheHeaders(c)
+		setProxyCacheHeaders(c, false)
 		if cc := c.Response().Header().Get("Cache-Control"); cc != "public, max-age=300, s-maxage=3600" {
 			t.Errorf("custom-domain Cache-Control = %q", cc)
 		}
 	})
 
-	t.Run("platform host is never cached", func(t *testing.T) {
+	t.Run("platform host never caches a page", func(t *testing.T) {
 		c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder())
-		setProxyCacheHeaders(c)
+		setProxyCacheHeaders(c, true)
 		if cc := c.Response().Header().Get("Cache-Control"); cc != "no-store" {
 			t.Errorf("platform Cache-Control = %q, want no-store", cc)
+		}
+	})
+
+	t.Run("platform host revalidates an asset", func(t *testing.T) {
+		c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder())
+		setProxyCacheHeaders(c, false)
+		if cc := c.Response().Header().Get("Cache-Control"); cc != "private, no-cache" {
+			t.Errorf("platform asset Cache-Control = %q, want private, no-cache", cc)
 		}
 	})
 }

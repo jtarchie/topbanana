@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"path"
 	"strings"
 
 	"github.com/labstack/echo/v5"
+	"github.com/labstack/echo/v5/middleware"
 
 	"github.com/jtarchie/topbanana/auth"
 )
@@ -91,6 +93,15 @@ func parseFormPreservingBody(r *http.Request) string {
 //  1. /api/{name}  → apiHandler (only when the template enabled functions)
 //  2. anything else → proxyHandler (static)
 func (s *Server) subdomainMiddleware() echo.MiddlewareFunc {
+	// Compression wraps only site traffic: the admin host streams SSE and sits
+	// outside this branch, and a site on its platform host has no CDN in
+	// front to compress for it — a wasm module or bundled script otherwise
+	// goes over the wire at full size.
+	// ponytail: gzips per request; compressible objects are already zstd at rest, serve those bytes directly if CPU ever shows up.
+	gz := middleware.GzipWithConfig(middleware.GzipConfig{
+		MinLength: 1024,
+		Skipper:   func(c *echo.Context) bool { return precompressedExts[strings.ToLower(path.Ext(c.Request().URL.Path))] },
+	})
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			host := stripPort(c.Request().Host)
@@ -108,17 +119,23 @@ func (s *Server) subdomainMiddleware() echo.MiddlewareFunc {
 				if strings.Contains(slug, ".") || validateSlug(slug) != nil || !s.registry.slugExists(slug) {
 					return notFound()
 				}
-				return s.dispatchSite(c, slug)
+				return gz(func(c *echo.Context) error { return s.dispatchSite(c, slug) })(c)
 			}
 
 			if slug, ok := s.registry.lookupCustomDomain(host); ok {
 				c.Set("custom_domain", true)
-				return s.dispatchSite(c, slug)
+				return gz(func(c *echo.Context) error { return s.dispatchSite(c, slug) })(c)
 			}
 
 			return notFound()
 		}
 	}
+}
+
+// precompressedExts are formats that already carry their own compression;
+// gzipping them again spends CPU to save nothing.
+var precompressedExts = map[string]bool{
+	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".ico": true,
 }
 
 // pathRouteHandler serves a hosted site via /s/:slug[/...], reusing the
@@ -191,6 +208,7 @@ func (s *Server) dispatchSite(c *echo.Context, slug string) error {
 	// Past the private gate, so naming the site on its error page leaks
 	// nothing the visitor couldn't already see.
 	c.Set(siteSlugKey, slug)
+	s.setIsolationHeaders(c, slug)
 	// Event-photo-wall reserved endpoints (POST /_photos, GET /_photos/approved).
 	// Claimed only when the path shape matches, so non-photo-wall sites don't
 	// pay a metadata read on every request.
@@ -201,6 +219,25 @@ func (s *Server) dispatchSite(c *echo.Context, slug string) error {
 		return s.apiHandler(c, slug, name)
 	}
 	return s.proxyHandler(c, slug)
+}
+
+// setIsolationHeaders makes an opted-in site cross-origin isolated, which is
+// the browser's precondition for SharedArrayBuffer (threaded WebAssembly).
+// Set here rather than in serveHTMLPage because the pair has to ride on more
+// than the document: a worker script is only loadable by an isolated page when
+// its own response carries COEP, and a function that returns a page should be
+// isolated like a stored one (its own headers still win, they are set later).
+//
+// The /s and /sp mounts are skipped: their HTML is CSP-sandboxed to an opaque
+// origin, which can never be isolated, so the headers would only block the
+// canvas from framing it. A threaded build falls back to single-threaded there.
+func (s *Server) setIsolationHeaders(c *echo.Context, slug string) {
+	if c.Get(pathMountKey) != nil || !s.registry.isIsolated(slug) {
+		return
+	}
+	h := c.Response().Header()
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	h.Set("Cross-Origin-Embedder-Policy", "require-corp")
 }
 
 // previewTokenAllows reports whether a validated preview token satisfies the

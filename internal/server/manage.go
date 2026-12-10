@@ -70,6 +70,7 @@ type manageData struct {
 	FunctionsByTmpl  bool
 	PublicAPIEnabled bool
 	Private          bool
+	Isolated         bool
 	Flash            string
 	// TemplateLabel + SetupNotes surface end-user "you picked this template,
 	// here's what to set up" guidance. Notes are pre-rendered to HTML in the
@@ -220,6 +221,7 @@ func (s *sitesController) manageHandler(c *echo.Context) error {
 		FunctionsByTmpl:  byTmpl,
 		PublicAPIEnabled: meta.EnablesPublicAPI,
 		Private:          meta.Private,
+		Isolated:         meta.CrossOriginIsolated,
 		Flash:            flashNotice(c),
 		TemplateLabel:    tmplLabel,
 		SetupNotes:       setupNotes,

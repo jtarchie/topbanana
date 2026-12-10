@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -8,12 +9,14 @@ import (
 	"path"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/labstack/echo/v5"
 
 	"github.com/jtarchie/topbanana/internal/agent"
 	"github.com/jtarchie/topbanana/internal/model"
 	"github.com/jtarchie/topbanana/internal/snapshot"
+	"github.com/jtarchie/topbanana/internal/textedit"
 )
 
 // This file owns asset uploads: the shared store-an-image core behind the web
@@ -26,10 +29,15 @@ const (
 	uploadAssetsDir = "assets"
 )
 
+// wasmContentType is what browsers require before WebAssembly.instantiateStreaming will compile a response.
+const wasmContentType = "application/wasm"
+
 // allowedAssetTypes maps sniffed MIME types to a stable file extension we'll
-// store under. Keep this restrictive — the agent only knows how to embed
-// images via <img>, so we don't accept fonts/video/etc. yet.
+// store under. Keep this restrictive: images the agent embeds via <img>, plus
+// WebAssembly, whose magic number sniffs as reliably as an image's. Text
+// assets are admitted separately, by extension (see uploadKind).
 var allowedAssetTypes = map[string]string{
+	wasmContentType: ".wasm",
 	"image/jpeg":    ".jpg",
 	"image/png":     ".png",
 	"image/gif":     ".gif",
@@ -58,20 +66,9 @@ const captionTimeout = 90 * time.Second
 // assets/ path, best-effort captions, snapshots, and writes. Returns an
 // echo.HTTPError carrying the right 4xx/5xx status for both callers to surface.
 func (s *Server) storeUploadedAsset(ctx context.Context, slug, filename string, body []byte) (uploadResponse, error) {
-	contentType := http.DetectContentType(body)
-	contentType = strings.SplitN(contentType, ";", 2)[0]
-	ext, ok := allowedAssetTypes[contentType]
+	contentType, ext, ok := uploadKind(filename, body)
 	if !ok {
-		// SVG sniffs as text/xml or text/plain; trust the extension when the
-		// upload looks textual.
-		if e := strings.ToLower(path.Ext(filename)); e == ".svg" {
-			contentType = "image/svg+xml"
-			ext = ".svg"
-			ok = true
-		}
-	}
-	if !ok {
-		return uploadResponse{}, echo.NewHTTPError(http.StatusUnsupportedMediaType, fmt.Sprintf("unsupported type %q (allowed: jpeg, png, gif, webp, svg)", contentType))
+		return uploadResponse{}, echo.NewHTTPError(http.StatusUnsupportedMediaType, fmt.Sprintf("unsupported type %q (allowed: jpeg, png, gif, webp, wasm, and text files named %s)", contentType, textedit.TextAssetExtList()))
 	}
 
 	name, err := safeAssetName(filename, ext)
@@ -84,9 +81,14 @@ func (s *Server) storeUploadedAsset(ctx context.Context, slug, filename string, 
 	// Caption synchronously so the UI can show the suggested alt-text right
 	// next to the upload, and so the agent's first list_assets call already
 	// has the metadata. Failures here are non-fatal — the upload still lands.
-	caption, captionErr := s.captionUpload(ctx, body, contentType)
-	if captionErr != nil {
-		slog.Warn("upload.caption_failed", "slug", slug, "path", relPath, "err", captionErr)
+	// Images only: a vision model has nothing to say about a script or a wasm module.
+	var caption agent.Caption
+	if strings.HasPrefix(contentType, "image/") {
+		var captionErr error
+		caption, captionErr = s.captionUpload(ctx, body, contentType)
+		if captionErr != nil {
+			slog.Warn("upload.caption_failed", "slug", slug, "path", relPath, "err", captionErr)
+		}
 	}
 
 	metadata := map[string]string{}
@@ -113,6 +115,25 @@ func (s *Server) storeUploadedAsset(ctx context.Context, slug, filename string, 
 		Alt:         caption.Alt,
 		Description: caption.Description,
 	}, nil
+}
+
+// uploadKind decides what an upload is stored as, or refuses it. Binary types
+// are identified by sniffing the bytes and the extension is forced from the
+// sniff, never trusted. Text has no magic number, so there the extension is
+// the only signal: the same extensions write_file accepts, and only for a body
+// that is actually text. That is no wider than write_file itself; the ticket
+// exists for text because a bundler's 150 KB script should not have to travel
+// as a tool argument. Returns the sniffed type on refusal, for the error.
+func uploadKind(filename string, body []byte) (contentType, ext string, ok bool) {
+	contentType = strings.SplitN(http.DetectContentType(body), ";", 2)[0]
+	if ext, ok = allowedAssetTypes[contentType]; ok {
+		return contentType, ext, true
+	}
+	ext = strings.ToLower(path.Ext(filename))
+	if !textedit.IsTextAsset(uploadAssetsDir+"/x"+ext) || !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
+		return contentType, "", false
+	}
+	return textedit.ContentTypeFor(ext), ext, true
 }
 
 // captionUpload runs the vision sub-agent under a bounded deadline so a slow

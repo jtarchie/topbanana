@@ -86,6 +86,10 @@ func (s *assetsController) assetsListHandler(c *echo.Context) error {
 			row.Description = obj.Metadata["description"]
 			row.ContentType = obj.ContentType
 		}
+		// The drawer inserts <img> tags; a script or wasm module in assets/ is not something to offer it.
+		if row.ContentType != "" && !strings.HasPrefix(row.ContentType, "image/") {
+			continue
+		}
 		out = append(out, row)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Path < out[j].Path })

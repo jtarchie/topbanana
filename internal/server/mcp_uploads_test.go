@@ -31,7 +31,7 @@ func TestAcceptedAssetTypes(t *testing.T) {
 		t.Fatalf("got %d types, want %d", len(got), len(allowedAssetTypes))
 	}
 	// Sorted + complete.
-	want := strings.Join([]string{"image/gif", "image/jpeg", "image/png", "image/svg+xml", "image/webp"}, ",")
+	want := strings.Join([]string{"application/wasm", "image/gif", "image/jpeg", "image/png", "image/svg+xml", "image/webp"}, ",")
 	if strings.Join(got, ",") != want {
 		t.Errorf("acceptedAssetTypes = %v, want %s", got, want)
 	}

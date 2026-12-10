@@ -953,7 +953,7 @@ func newReadFileTool(s *store.Store, slug string, emit func(events.Event)) (tool
 	t, err := functiontool.New(
 		functiontool.Config{
 			Name:        "read_file",
-			Description: "Read an HTML page or a text asset the site carries (.css .js .svg .md .txt .json .xml). Pass start_line/end_line (1-indexed inclusive) for a slice. Lines come back prefixed with their 1-indexed number and a tab — strip that annotation before passing text back.",
+			Description: "Read an HTML page or a text asset the site carries (.css .js .svg .md .txt .json .xml .webmanifest). Pass start_line/end_line (1-indexed inclusive) for a slice. Lines come back prefixed with their 1-indexed number and a tab — strip that annotation before passing text back.",
 		},
 		func(tctx agent.Context, args readFileArgs) (readFileResult, error) {
 			em.start(args.Path)
@@ -1007,7 +1007,7 @@ func newEditFileTool(s *store.Store, slug string, emit func(events.Event), state
 	t, err := functiontool.New(
 		functiontool.Config{
 			Name:        "edit_file",
-			Description: "Surgical edit on an HTML page or a text asset the site carries (.css .js .svg .md .txt .json .xml): old_text must byte-match and be unique unless replace_all=true. Prefer this over rewriting the whole file.",
+			Description: "Surgical edit on an HTML page or a text asset the site carries (.css .js .svg .md .txt .json .xml .webmanifest): old_text must byte-match and be unique unless replace_all=true. Prefer this over rewriting the whole file.",
 		},
 		func(tctx agent.Context, args editFileArgs) (editFileResult, error) {
 			em.start(args.Path)
@@ -1250,7 +1250,7 @@ func newGrepFilesTool(s *store.Store, slug string, emit func(events.Event)) (too
 func newListFilesTool(s *store.Store, slug string, emit func(events.Event)) (tool.Tool, error) {
 	em := emitter{emit: emit, tool: "list_files"}
 	t, err := functiontool.New(
-		functiontool.Config{Name: "list_files", Description: "List the site's HTML pages and the text assets it carries (.css .js .svg .md .txt .json .xml)"},
+		functiontool.Config{Name: "list_files", Description: "List the site's HTML pages and the text assets it carries (.css .js .svg .md .txt .json .xml .webmanifest)"},
 		func(tctx agent.Context, _ struct{}) (listFilesResult, error) {
 			em.start("")
 			files, err := s.List(tctx, slug)
@@ -1320,6 +1320,10 @@ func collectAssetEntries(ctx context.Context, s *store.Store, slug string, files
 		if err != nil {
 			slog.Warn("agent.list_assets.read", "slug", slug, "path", f, "err", err)
 			out = append(out, entry)
+			continue
+		}
+		// Images only: the tool tells the agent to embed what it lists with <img>.
+		if obj != nil && obj.ContentType != "" && !strings.HasPrefix(obj.ContentType, "image/") {
 			continue
 		}
 		if obj != nil {

@@ -1075,7 +1075,7 @@ func (s *sitesController) settingsSubmitHandler(c *echo.Context) error {
 	// Compare-and-set, not read-modify-write: the snapshot above takes long
 	// enough on a real site that a co-owner's change to the same sidecar (a
 	// share, a domain attach) lands inside the window, and a plain round-trip
-	// would write it back out of existence. This form owns four fields; the
+	// would write it back out of existence. This form owns five fields; the
 	// closure touches only those, so anything else a concurrent writer changed
 	// survives the retry.
 	var added []string
@@ -1091,6 +1091,7 @@ func (s *sitesController) settingsSubmitHandler(c *echo.Context) error {
 		}
 		m.EnablesPublicAPI = c.FormValue("enable_public_api") == "on"
 		m.Private = c.FormValue("private") == "on"
+		m.CrossOriginIsolated = c.FormValue("cross_origin_isolated") == "on"
 	})
 	if err != nil {
 		return httpErr(http.StatusInternalServerError, "save settings", err)

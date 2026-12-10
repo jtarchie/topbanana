@@ -62,7 +62,7 @@ type listAssetsInput struct {
 func (s *Server) registerListAssets(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_assets",
-		Description: "List the uploaded images on a site the caller owns (everything under assets/), with each one's public URL, alt text, description, size, and last-modified time. Use it to find an image to reference from a page, or to audit which uploads are still missing alt text — list_files only reports bare paths.",
+		Description: "List the uploaded files on a site the caller owns (everything under assets/: images, plus any scripts or WebAssembly modules), with each one's public URL, alt text, description, size, and last-modified time. Use it to find an image to reference from a page, or to audit which uploads are still missing alt text — list_files only reports bare paths.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listAssetsInput) (*mcp.CallToolResult, any, error) {
 		_, err := s.mcpUserAndAuthorize(ctx, in.Slug)
 		if err != nil {
@@ -95,7 +95,8 @@ func (s *Server) registerListAssets(srv *mcp.Server) {
 				row.Description = obj.Metadata["description"]
 				row.ContentType = obj.ContentType
 			}
-			if row.Alt == "" {
+			// Only images are announced by a screen reader; a script or wasm module has no alt to miss.
+			if row.Alt == "" && strings.HasPrefix(row.ContentType, "image/") {
 				missingAlt++
 			}
 			out = append(out, row)

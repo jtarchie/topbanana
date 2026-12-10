@@ -95,6 +95,8 @@ func isCompressibleContentType(contentType string) bool {
 		"application/javascript",
 		"application/xml",
 		"application/xhtml+xml",
+		"application/manifest+json",
+		"application/wasm",
 		"image/svg+xml":
 		return true
 	}

@@ -101,7 +101,8 @@ func TestUploadHandler_ImageNoPanic(t *testing.T) {
 	}
 }
 
-// TestUploadHandler_RejectsNonImage confirms a non-image body is rejected with
+// TestUploadHandler_RejectsNonImage confirms a body of a type the site cannot
+// use is rejected with
 // 415 (and that the rejection, too, doesn't panic on the caption path).
 func TestUploadHandler_RejectsNonImage(t *testing.T) {
 	st := minioStore(t)
@@ -112,7 +113,7 @@ func TestUploadHandler_RejectsNonImage(t *testing.T) {
 	handler := buildServer(t, st, snapSvc)
 
 	req := multipartUpload(t, "/upload/"+slug, "file",
-		map[string][]byte{"notes.txt": []byte("just some plain text, not an image")}, nil)
+		map[string][]byte{"notes.pdf": []byte("%PDF-1.7 a type the upload path does not store")}, nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
