@@ -389,3 +389,39 @@ func TestMCPRegisterHandler_RateLimited(t *testing.T) {
 		t.Fatalf("stored registrations = %d, want 5 (the 429 must not persist)", len(keys))
 	}
 }
+
+// A strict client derives the resource from the metadata URL the challenge
+// names and refuses a mismatch, so the two must agree (RFC 9728 §3.1, §3.3).
+func TestProtectedResourceMetadata_MatchesAdvertisedURL(t *testing.T) {
+	s := newOAuthTestServer(t)
+	e := echo.New()
+	s.Mount(e)
+
+	advertised, err := url.Parse(s.ResourceMetadataURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wellKnown = "/.well-known/oauth-protected-resource"
+	if !strings.HasPrefix(advertised.Path, wellKnown) {
+		t.Fatalf("advertised path %q", advertised.Path)
+	}
+	want := "https://app.example" + strings.TrimPrefix(advertised.Path, wellKnown)
+
+	for _, p := range []string{advertised.Path, wellKnown} {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d", p, rec.Code)
+		}
+		var meta struct {
+			Resource string `json:"resource"`
+		}
+		err = json.Unmarshal(rec.Body.Bytes(), &meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if meta.Resource != want {
+			t.Fatalf("GET %s: resource %q, want %q", p, meta.Resource, want)
+		}
+	}
+}

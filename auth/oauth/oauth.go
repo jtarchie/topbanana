@@ -498,9 +498,15 @@ func (c mcpOAuthClient) allows(redirectURI string) bool {
 // resource itself (/mcp) is the host application's to mount — this package
 // issues the tokens, it does not serve the tools. Pair it with
 // auth.MCPTokenVerifier over the same Secret, and advertise
-// BaseURL + "/.well-known/oauth-protected-resource" as the resource metadata
-// URL so discovery points back here.
+// ResourceMetadataURL as the resource metadata URL so discovery points back
+// here.
 func (s *Server) Mount(e *echo.Echo) {
+	// RFC 9728 §3.1 puts the metadata for resource <base>/mcp at the well-known
+	// path with the resource's own path appended, and a strict client (the Go
+	// MCP SDK) refuses metadata whose "resource" is not the URL it was derived
+	// from. The bare path stays for clients that probe it without reading the
+	// challenge.
+	e.GET("/.well-known/oauth-protected-resource/mcp", s.protectedResourceHandler)
 	e.GET("/.well-known/oauth-protected-resource", s.protectedResourceHandler)
 	e.GET("/.well-known/oauth-authorization-server", s.authServerMetadataHandler)
 	e.POST("/oauth/register", s.registerHandler)
@@ -511,7 +517,7 @@ func (s *Server) Mount(e *echo.Echo) {
 // ResourceMetadataURL is what the bearer middleware on the protected endpoint
 // should advertise, so a 401 tells the client where to authorize.
 func (s *Server) ResourceMetadataURL() string {
-	return s.cfg.BaseURL + "/.well-known/oauth-protected-resource"
+	return s.cfg.BaseURL + "/.well-known/oauth-protected-resource/mcp"
 }
 
 // Client is one registration, as the admin surface sees it.

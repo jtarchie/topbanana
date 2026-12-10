@@ -172,7 +172,7 @@ Pull-on-demand context, so the connecting agent doesn't arrive cold:
 
 | Path | Purpose |
 | --- | --- |
-| `GET /.well-known/oauth-protected-resource` | Resource metadata (RFC 9728). |
+| `GET /.well-known/oauth-protected-resource/mcp` | Resource metadata (RFC 9728), at the path the 401 challenge names. Also answered at the bare `/.well-known/oauth-protected-resource`. |
 | `GET /.well-known/oauth-authorization-server` | Authorization-server metadata. |
 | `POST /oauth/register` | Dynamic client registration (RFC 7591, minimal). |
 | `GET /oauth/authorize` | Authorization-code endpoint (PKCE S256; reuses passkey session). |
