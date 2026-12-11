@@ -1,6 +1,9 @@
 app = "gleaming-reed-003"
 primary_region = "sjc"
 
+# Tailwind CLI + Go server overflow 256 MB; without swap the VM thrashes and stalls.
+swap_size_mb = 512
+
 [build]
   dockerfile = "Dockerfile"
 

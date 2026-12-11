@@ -21,6 +21,9 @@ import (
 // cold start (download) on a developer machine.
 const cssCompileTimeout = 90 * time.Second
 
+// cssCompileSlot serializes Tailwind runs: two at once next to the server overflow a 256 MB VM.
+var cssCompileSlot = make(chan struct{}, 1)
+
 // localStylesheetTag is the self-hosted substitute for the three CDN substrate
 // tags. Served at /app.css per-site (the runtime compile output) and on the
 // platform domain (the embedded admin sheet).
@@ -135,6 +138,13 @@ func compileSiteCSS(ctx context.Context, cli string, args []string, daisyDir str
 	err = os.WriteFile(filepath.Join(work, "input.css"), []byte(assets.SiteInputCSS(daisyDir)), 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("write input.css: %w", err)
+	}
+
+	select {
+	case cssCompileSlot <- struct{}{}:
+		defer func() { <-cssCompileSlot }()
+	case <-ctx.Done():
+		return nil, fmt.Errorf("wait for compile slot: %w", ctx.Err())
 	}
 
 	runCtx, cancel := context.WithTimeout(ctx, cssCompileTimeout)
