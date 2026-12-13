@@ -77,7 +77,12 @@ func (s *Server) eventsHandler(c *echo.Context) error {
 
 	// nextID picks up where history left off so live frames continue the
 	// same monotonic sequence the client uses for Last-Event-ID.
-	streamLiveEvents(c.Request().Context(), w, sub, len(history), flush)
+	// Access was checked once at connect; a collaborator removed mid-stream must stop receiving.
+	allowed := func() bool {
+		_, err := s.authorizeSlug(c, slug)
+		return err == nil
+	}
+	streamLiveEvents(c.Request().Context(), w, sub, len(history), flush, allowed)
 	return nil
 }
 
@@ -99,13 +104,13 @@ func parseLastEventID(h string) int {
 // monotonically-increasing SSE id starting at startID so the sequence
 // continues from the history that was already replayed. Returns when the
 // channel closes, the request context is canceled, the write fails, or
-// the build reaches a terminal status.
-func streamLiveEvents(ctx context.Context, w io.Writer, sub chan events.Event, startID int, flush func()) {
+// the build reaches a terminal status, or allowed reports the caller lost access.
+func streamLiveEvents(ctx context.Context, w io.Writer, sub chan events.Event, startID int, flush func(), allowed func() bool) {
 	nextID := startID
 	for {
 		select {
 		case e, ok := <-sub:
-			if !ok {
+			if !ok || !allowed() {
 				return
 			}
 			err := writeSSEWithID(w, nextID, e)
