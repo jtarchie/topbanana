@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -146,6 +147,45 @@ type domainStatus struct {
 	Detail string            `json:"detail,omitempty"`
 }
 
+// DomainResolver is the slice of *net.Resolver the domain checks use.
+type DomainResolver interface {
+	LookupHost(ctx context.Context, host string) ([]string, error)
+	LookupCNAME(ctx context.Context, host string) (string, error)
+	LookupTXT(ctx context.Context, host string) ([]string, error)
+}
+
+func (s *Server) dns() DomainResolver {
+	if s.resolver != nil {
+		return s.resolver
+	}
+	return net.DefaultResolver
+}
+
+// internalSuffixes are names only a private resolver answers; the server's resolver must not be an oracle for them.
+var internalSuffixes = []string{"internal", "local", "localhost", "arpa", "lan", "intranet", "corp", "home"}
+
+func isInternalName(host string) bool {
+	for _, suf := range internalSuffixes {
+		if host == suf || strings.HasSuffix(host, "."+suf) {
+			return true
+		}
+	}
+	return false
+}
+
+// cgnat is RFC 6598 shared space; netip has no predicate for it.
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+// isPublicAddr reports whether a resolved address is one the public internet routes to us at all.
+func isPublicAddr(a string) bool {
+	ip, err := netip.ParseAddr(a)
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap()
+	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !cgnat.Contains(ip)
+}
+
 // dnsLookupTimeout bounds each resolver round-trip. A status call fans out a
 // handful of lookups and an agent is waiting on the result, so a slow or
 // blackholed resolver has to fail fast rather than hang the tool.
@@ -166,7 +206,7 @@ func (s *Server) resolveTarget(ctx context.Context, slug string) dnsTarget {
 	target := dnsTarget{Host: s.cnameTarget(slug)}
 	ctx, cancel := context.WithTimeout(ctx, dnsLookupTimeout)
 	defer cancel()
-	addrs, err := net.DefaultResolver.LookupHost(ctx, target.Host)
+	addrs, err := s.dns().LookupHost(ctx, target.Host)
 	if err == nil {
 		slices.Sort(addrs)
 		target.Addrs = addrs
@@ -189,7 +229,29 @@ func (s *Server) checkDNSAgainst(ctx context.Context, slug, host string, target 
 	ctx, cancel := context.WithTimeout(ctx, dnsLookupTimeout)
 	defer cancel()
 
-	cname, cnameErr := net.DefaultResolver.LookupCNAME(ctx, host)
+	// Fixed text, never the resolver's error: a net.DNSError names the server's resolver address.
+	unresolved := func() domainDNSStatus {
+		out.Status = dnsUnresolved
+		out.Detail = host + " has no public A/AAAA record — create the record below, then allow for DNS propagation"
+		return out
+	}
+	if isInternalName(host) {
+		return unresolved()
+	}
+	addrs, err := s.dns().LookupHost(ctx, host)
+	if err != nil || len(addrs) == 0 {
+		return unresolved()
+	}
+	// A private answer is the server's own network talking (split-horizon DNS), not the owner's public record.
+	for _, a := range addrs {
+		if !isPublicAddr(a) && !slices.Contains(target.Addrs, a) {
+			return unresolved()
+		}
+	}
+	slices.Sort(addrs)
+	out.Resolved = addrs
+
+	cname, cnameErr := s.dns().LookupCNAME(ctx, host)
 	if cnameErr == nil {
 		// The resolver echoes the host back when there's no CNAME; only report
 		// an actual delegation.
@@ -197,18 +259,6 @@ func (s *Server) checkDNSAgainst(ctx context.Context, slug, host string, target 
 			out.CNAME = trimmed
 		}
 	}
-
-	addrs, err := net.DefaultResolver.LookupHost(ctx, host)
-	if err != nil || len(addrs) == 0 {
-		out.Status = dnsUnresolved
-		out.Detail = host + " has no A/AAAA record — create the record below, then allow for DNS propagation"
-		if err != nil {
-			out.Detail = fmt.Sprintf("%s does not resolve: %v", host, err)
-		}
-		return out
-	}
-	slices.Sort(addrs)
-	out.Resolved = addrs
 
 	if len(target.Addrs) == 0 {
 		out.Status = dnsUnknown
@@ -275,8 +325,8 @@ func applyLeaf(out *domainCertStatus, leaf *x509.Certificate) {
 // domainStatusFor assembles the whole picture for one host: whether we'd route
 // it, what DNS says, and where the certificate stands.
 //
-// The caller may name any hostname, so a host this site doesn't serve gets DNS
-// (public information — anyone can dig it) and the records it would need, but
+// The caller may name any hostname, so a host this site doesn't serve gets its
+// public DNS (checkDNSAgainst withholds private answers) and the records it would need, but
 // no certificate state and no hint about who else might hold it. Reporting
 // another tenant's issuance error, or even confirming the domain is on the
 // platform, would leak across owners the same way returning a real error for

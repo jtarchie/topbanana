@@ -104,6 +104,8 @@ type Deps struct {
 	Mail *mail.Store
 	// MailHostname is the MX host custom domains must point at; domain status checks against it.
 	MailHostname string
+	// Resolver answers custom-domain DNS checks; nil is net.DefaultResolver (tests inject a fake).
+	Resolver DomainResolver
 }
 
 // Server is the wired-up state shared across handlers.
@@ -135,6 +137,8 @@ type Server struct {
 	// the domain-status tools reach it without threading it through every
 	// signature. nil when the deployment doesn't terminate TLS.
 	certs CertProber
+	// resolver: read through s.dns(), which falls back to net.DefaultResolver for hand-built Servers.
+	resolver DomainResolver
 
 	// mcpSecret signs MCP bearer tokens; empty leaves the MCP + OAuth routes
 	// unmounted. mcpOAuth is the auth/oauth authorization server, created in
@@ -229,6 +233,7 @@ func New(d Deps) (*echo.Echo, *Server) {
 		htmlMinifier:  newHTMLMinifier(),
 		registry:      newSiteRegistry(d.Store, d.Build, d.Domain),
 		certs:         d.Certs,
+		resolver:      d.Resolver,
 		mcpSecret:     d.MCPSecret,
 		blobs:         d.Blobs,
 		linkChecker:   d.LinkChecker,

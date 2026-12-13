@@ -207,6 +207,9 @@ func (s *Server) claimDomain(raw, owningSlug string) (string, error) {
 	if host == s.domain || strings.HasSuffix(host, "."+s.domain) {
 		return "", fmt.Errorf("domain %q overlaps the main app domain", host)
 	}
+	if isInternalName(host) {
+		return "", fmt.Errorf("domain %q is not a public hostname", host)
+	}
 	if other, ok := s.registry.lookupCustomDomain(host); ok && other != owningSlug {
 		return "", fmt.Errorf("domain %q is already claimed by site %q", host, other)
 	}
