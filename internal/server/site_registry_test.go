@@ -17,7 +17,7 @@ func TestRebuildIndexes_UnreadableSidecarFailsClosed(t *testing.T) {
 	st := storetest.New(t, 0)
 	tracker := events.NewTracker()
 	t.Cleanup(tracker.Close)
-	reg := newSiteRegistry(st, build.New(st, nil, tracker, snapshot.New(st, 0)))
+	reg := newSiteRegistry(st, build.New(st, nil, tracker, snapshot.New(st, 0)), "localhost")
 
 	known, fresh := storetest.FreshSlug(t, "reg"), storetest.FreshSlug(t, "reg")
 	good, _ := json.Marshal(build.SiteMeta{OwnerID: "owner@test", Private: true, Domains: []string{"shop.example.test"}})
