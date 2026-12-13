@@ -511,6 +511,7 @@ func (s *Server) Mount(e *echo.Echo) {
 	e.GET("/.well-known/oauth-authorization-server", s.authServerMetadataHandler)
 	e.POST("/oauth/register", s.registerHandler)
 	e.GET("/oauth/authorize", s.authorizeHandler)
+	e.POST("/oauth/authorize", s.consentHandler)
 	e.POST("/oauth/token", s.tokenHandler)
 }
 
@@ -636,72 +637,7 @@ func (s *Server) registerHandler(c *echo.Context) error {
 	})
 }
 
-// --- authorization endpoint -------------------------------------------------
-
-func (s *Server) authorizeHandler(c *echo.Context) error {
-	q := c.Request().URL.Query()
-	if q.Get("response_type") != "code" {
-		return mcpRespString(c, http.StatusBadRequest, "unsupported response_type (want code)")
-	}
-	if q.Get("code_challenge_method") != "S256" {
-		return mcpRespString(c, http.StatusBadRequest, "code_challenge_method must be S256")
-	}
-	challenge := q.Get("code_challenge")
-	if challenge == "" {
-		return mcpRespString(c, http.StatusBadRequest, "code_challenge is required")
-	}
-	clientID := q.Get("client_id")
-	client, ok, err := s.st.client(c.Request().Context(), clientID)
-	if err != nil {
-		slog.Warn("mcp.oauth.client_lookup_failed", "client_id", clientID, "err", err)
-		return mcpRespString(c, http.StatusInternalServerError, "client lookup failed")
-	}
-	if !ok {
-		// Logged because this is the one failure an operator cannot diagnose
-		// from the outside: the browser shows "unknown client_id" and nothing
-		// says which id, or whether any registration exists at all. A client
-		// that registered before registrations were persisted caches its id
-		// forever and presents a dead one on every attempt — indistinguishable
-		// from a typo without this line. client_id is a public identifier, not
-		// a credential, so it is safe to log.
-		slog.Warn("mcp.oauth.unknown_client",
-			"client_id", clientID,
-			"registered_clients", s.st.countClients(c.Request().Context()),
-			"hint", "if this is nonzero but yours is missing, the client cached an id from before registrations were stored; re-add the MCP server to force it to register again")
-		return mcpRespString(c, http.StatusBadRequest, "unknown client_id")
-	}
-	redirectURI := q.Get("redirect_uri")
-	if !client.allows(redirectURI) {
-		return mcpRespString(c, http.StatusBadRequest, "redirect_uri not registered for this client")
-	}
-
-	// Reuse the passkey session for human authentication. If the browser
-	// isn't signed in, bounce to /login; the user signs in and re-initiates
-	// the connection (their session cookie then satisfies this check).
-	email, ok := s.cfg.CurrentUser(c)
-	if !ok {
-		return mcpRedirect(c, s.cfg.LoginPath+"?return="+url.QueryEscape(c.Request().URL.String()))
-	}
-
-	code, err := s.st.newCode(c.Request().Context(), email, clientID, redirectURI, challenge)
-	if err != nil {
-		// Failing here is better than redirecting with a code the token
-		// endpoint can never resolve: the user sees the problem now instead of
-		// an opaque invalid_grant from their tool.
-		return mcpRespString(c, http.StatusInternalServerError, "could not issue authorization code")
-	}
-	dest, err := url.Parse(redirectURI)
-	if err != nil {
-		return mcpRespString(c, http.StatusBadRequest, "invalid redirect_uri")
-	}
-	rq := dest.Query()
-	rq.Set("code", code)
-	if state := q.Get("state"); state != "" {
-		rq.Set("state", state)
-	}
-	dest.RawQuery = rq.Encode()
-	return mcpRedirect(c, dest.String())
-}
+// --- authorization endpoint: see consent.go ---------------------------------
 
 // --- token endpoint ---------------------------------------------------------
 

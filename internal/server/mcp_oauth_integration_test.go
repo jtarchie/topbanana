@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -77,8 +79,21 @@ func TestOAuthIntegration_PasskeySessionSatisfiesCurrentUser(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: a.SessionCookieName(), Value: token})
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("authenticated GET = %d, want 200 consent page (%s)", rec.Code, rec.Body.String())
+	}
+	// The Allow button posts the page's hidden fields back with the same session.
+	approval := url.Values{}
+	for _, m := range regexp.MustCompile(`name="([^"]+)" value="([^"]*)"`).FindAllStringSubmatch(rec.Body.String(), -1) {
+		approval.Set(m[1], html.UnescapeString(m[2]))
+	}
+	req = httptest.NewRequest(http.MethodPost, "/oauth/authorize", strings.NewReader(approval.Encode()))
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
+	req.AddCookie(&http.Cookie{Name: a.SessionCookieName(), Value: token})
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
 	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("authenticated = %d, want 303 (%s)", rec.Code, rec.Body.String())
+		t.Fatalf("approval = %d, want 303 (%s)", rec.Code, rec.Body.String())
 	}
 	dest, err := url.Parse(rec.Header().Get("Location"))
 	if err != nil {

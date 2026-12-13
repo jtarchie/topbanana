@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -303,11 +305,15 @@ func TestMCPAuthorizeHandler_SessionFlow(t *testing.T) {
 		t.Fatalf("unauthenticated redirect = %q, want /login?return=...", loc)
 	}
 
-	// Authenticated: the host app now reports a signed-in browser.
+	// Authenticated: the GET only renders consent; the approval POST mints the code.
 	signIn("owner@example.com")
 	rec = oauthGET(t, s, s.authorizeHandler, query)
+	if rec.Code != http.StatusOK || rec.Header().Get("Location") != "" {
+		t.Fatalf("authenticated GET = %d (Location %q), want 200 consent page", rec.Code, rec.Header().Get("Location"))
+	}
+	rec = oauthConsentPOST(t, s, consentFields(t, rec.Body.String()), nil)
 	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("authenticated status = %d, want 303 (%s)", rec.Code, rec.Body.String())
+		t.Fatalf("approval status = %d, want 303 (%s)", rec.Code, rec.Body.String())
 	}
 	dest, err := url.Parse(rec.Header().Get("Location"))
 	if err != nil {
@@ -450,5 +456,75 @@ func TestMCPTokenHandler_ClientIDInBasicHeader(t *testing.T) {
 	e.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+// consentFields pulls the hidden inputs off the consent page, i.e. exactly what the Allow button submits.
+func consentFields(t *testing.T, page string) url.Values {
+	t.Helper()
+	form := url.Values{}
+	for _, m := range regexp.MustCompile(`name="([^"]+)" value="([^"]*)"`).FindAllStringSubmatch(page, -1) {
+		form.Set(m[1], html.UnescapeString(m[2]))
+	}
+	if form.Get("consent") == "" {
+		t.Fatalf("consent page carries no consent token:\n%s", page)
+	}
+	return form
+}
+
+func oauthConsentPOST(t *testing.T, s *Server, form url.Values, hdr map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/oauth/authorize", strings.NewReader(form.Encode()))
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	err := s.consentHandler(echo.New().NewContext(req, rec))
+	if err != nil {
+		t.Fatalf("consent handler: %v", err)
+	}
+	return rec
+}
+
+// The audit's attack: a cross-site navigation to /oauth/authorize with the victim's Lax cookie must not yield a code, and neither may a forged approval.
+func TestMCPAuthorize_NoCodeWithoutConsent(t *testing.T) {
+	s := newOAuthTestServer(t)
+	_, challenge := pkcePair()
+	clientID := registerTestClient(t, s)
+	query := url.Values{
+		"response_type": {"code"}, "code_challenge_method": {"S256"},
+		"code_challenge": {challenge}, "client_id": {clientID},
+		"redirect_uri": {"https://cb.example/done"},
+	}
+	signIn("victim@example.com")
+
+	rec := oauthGET(t, s, s.authorizeHandler, query.Encode())
+	if strings.Contains(rec.Header().Get("Location"), "code=") {
+		t.Fatalf("GET minted a code: %s", rec.Header().Get("Location"))
+	}
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Errorf("consent page is frameable (CSP %q); a sibling could clickjack Allow", csp)
+	}
+	good := consentFields(t, rec.Body.String())
+
+	// Attacker auto-submits the approval without the page's token.
+	if rec := oauthConsentPOST(t, s, query, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("approval without token = %d, want 403", rec.Code)
+	}
+	// Token for another challenge does not transfer to the attacker's.
+	swapped := url.Values{}
+	for k, v := range good {
+		swapped[k] = v
+	}
+	swapped.Set("code_challenge", "attacker-chosen-challenge")
+	if rec := oauthConsentPOST(t, s, swapped, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("token replayed onto another challenge = %d, want 403", rec.Code)
+	}
+	if rec := oauthConsentPOST(t, s, good, map[string]string{"Origin": "https://evil.app.example"}); rec.Code != http.StatusForbidden {
+		t.Errorf("approval from a sibling origin = %d, want 403", rec.Code)
+	}
+	if rec := oauthConsentPOST(t, s, good, map[string]string{"Origin": "https://app.example", "Sec-Fetch-Site": "same-origin"}); rec.Code != http.StatusSeeOther {
+		t.Errorf("genuine approval = %d, want 303 (%s)", rec.Code, rec.Body.String())
 	}
 }
