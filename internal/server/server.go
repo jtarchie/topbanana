@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/labstack/echo/v5"
@@ -139,6 +140,9 @@ type Server struct {
 	certs CertProber
 	// resolver: read through s.dns(), which falls back to net.DefaultResolver for hand-built Servers.
 	resolver DomainResolver
+	// domainMu spans claim check, sidecar write and index rebuild: the check reads the index, so two claims interleaving both pass it.
+	// ponytail: process-local; fly.toml runs one machine. Multi-instance needs a conditional-create reservation object per host.
+	domainMu sync.Mutex
 
 	// mcpSecret signs MCP bearer tokens; empty leaves the MCP + OAuth routes
 	// unmounted. mcpOAuth is the auth/oauth authorization server, created in
@@ -1071,6 +1075,8 @@ func (s *sitesController) settingsSubmitHandler(c *echo.Context) error {
 
 	ctx := c.Request().Context()
 
+	s.domainMu.Lock()
+	defer s.domainMu.Unlock()
 	domains, derr := s.parseDomains(c.FormValue("domains"), slug)
 	if derr != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, derr.Error())

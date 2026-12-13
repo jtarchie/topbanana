@@ -3,6 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
+	"sync"
 	"testing"
 
 	"github.com/jtarchie/topbanana/internal/build"
@@ -72,3 +75,28 @@ func TestRebuildIndexes_LegacyDottedDomains(t *testing.T) {
 	}
 }
 
+// Two sites attaching one host at once must not both persist it: the loser's stale claim takes the host over later.
+func TestAttachDomain_ConcurrentClaimsPersistOnce(t *testing.T) {
+	t.Parallel()
+	s, st := newDomainTestServer(t)
+	ctx := context.Background()
+	seedSidecar(t, st, "site-a", build.SiteMeta{OwnerID: "a@example.com"})
+	seedSidecar(t, st, "site-b", build.SiteMeta{OwnerID: "b@example.com"})
+	for round := range 30 {
+		host := fmt.Sprintf("race-%d.example", round)
+		var wg sync.WaitGroup
+		for _, slug := range []string{"site-a", "site-b"} {
+			wg.Go(func() { _, _, _, _ = s.attachDomain(ctx, slug, host) })
+		}
+		wg.Wait()
+		holders := 0
+		for _, slug := range []string{"site-a", "site-b"} {
+			if slices.Contains(s.build.ReadMeta(ctx, slug).Domains, host) {
+				holders++
+			}
+		}
+		if holders > 1 {
+			t.Fatalf("round %d: both sidecars hold %s", round, host)
+		}
+	}
+}

@@ -60,22 +60,9 @@ func (s *Server) registerAttachDomain(srv *mcp.Server) {
 		if err != nil {
 			return nil, nil, err
 		}
-		host, err := s.claimDomain(in.Domain, in.Slug)
+		host, added, meta, err := s.attachDomain(ctx, in.Slug, in.Domain)
 		if err != nil {
 			return nil, nil, err
-		}
-
-		meta := s.build.ReadMeta(ctx, in.Slug)
-		added := !slices.Contains(meta.Domains, host)
-		if added {
-			meta, err = s.persistDomains(ctx, in.Slug, func(m *build.SiteMeta) {
-				if !slices.Contains(m.Domains, host) {
-					m.Domains = append(m.Domains, host)
-				}
-			})
-			if err != nil {
-				return nil, nil, err
-			}
 		}
 
 		status := s.domainStatusFor(ctx, in.Slug, host, s.resolveTarget(ctx, in.Slug))
@@ -102,6 +89,29 @@ func (s *Server) registerAttachDomain(srv *mcp.Server) {
 			"next":           mcpDomainNext([]domainStatus{status}),
 		})
 	})
+}
+
+// attachDomain claims raw for slug and persists it.
+func (s *Server) attachDomain(ctx context.Context, slug, raw string) (string, bool, build.SiteMeta, error) {
+	s.domainMu.Lock()
+	defer s.domainMu.Unlock()
+	host, err := s.claimDomain(raw, slug)
+	if err != nil {
+		return "", false, build.SiteMeta{}, err
+	}
+	meta := s.build.ReadMeta(ctx, slug)
+	added := !slices.Contains(meta.Domains, host)
+	if added {
+		meta, err = s.persistDomains(ctx, slug, func(m *build.SiteMeta) {
+			if !slices.Contains(m.Domains, host) {
+				m.Domains = append(m.Domains, host)
+			}
+		})
+		if err != nil {
+			return "", false, build.SiteMeta{}, err
+		}
+	}
+	return host, added, meta, nil
 }
 
 type detachDomainInput struct {
