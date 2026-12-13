@@ -568,9 +568,20 @@ func collectFunctionNames(files []string) []string {
 	return names
 }
 
+// allowedFunctionHeaders is every response header a tenant function may set. Everything else is dropped: Set-Cookie (a Domain= cookie reaches every sibling site, and on /s/ it lands on the admin origin), the CSP and Cross-Origin-* the platform sets, and Cache-Control, whose no-store keeps a CDN from caching a per-call answer. Content-Type rides resp.ContentType.
+// ponytail: no cookies at all; allow host-only Set-Cookie on the tenant host (never on /s/) if a template ever needs visitor sessions.
+var allowedFunctionHeaders = map[string]bool{
+	"Location":            true,
+	"Content-Disposition": true,
+	"Content-Language":    true,
+	"Retry-After":         true,
+}
+
 func writeSandboxResponse(c *echo.Context, resp sandbox.Response) error {
 	for k, v := range resp.Headers {
-		c.Response().Header().Set(k, v)
+		if allowedFunctionHeaders[http.CanonicalHeaderKey(k)] {
+			c.Response().Header().Set(k, v)
+		}
 	}
 	status := resp.Status
 	if status == 0 {

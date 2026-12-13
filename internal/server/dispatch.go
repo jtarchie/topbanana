@@ -226,7 +226,7 @@ func (s *Server) dispatchSite(c *echo.Context, slug string) error {
 // Set here rather than in serveHTMLPage because the pair has to ride on more
 // than the document: a worker script is only loadable by an isolated page when
 // its own response carries COEP, and a function that returns a page should be
-// isolated like a stored one (its own headers still win, they are set later).
+// isolated like a stored one (functions cannot override these: see allowedFunctionHeaders).
 //
 // The /s and /sp mounts are skipped: their HTML is CSP-sandboxed to an opaque
 // origin, which can never be isolated, so the headers would only block the

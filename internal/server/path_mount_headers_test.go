@@ -49,3 +49,58 @@ func TestPathMount_EveryResponseIsSandboxed(t *testing.T) {
 		}
 	}
 }
+
+// Audit (medium): a function's headers were copied verbatim, so it could plant Set-Cookie (parent Domain, or host-only on the admin origin via /s/) or replace the sandbox CSP.
+func TestFunctionHeaders_Allowlisted(t *testing.T) {
+	st := minioStore(t)
+	ctx := context.Background()
+	slug := "fnhdr-" + freshSlug(t)
+	snapSvc := snapshot.New(st, 0)
+	cleanupSlug(t, ctx, st, snapSvc, slug)
+	mustWrite(t, ctx, st, slug, "functions/hdr.js", `module.exports = function () {
+		return { status: 200, contentType: "text/html", body: "<p>x</p>", headers: {
+			"Set-Cookie": "probe=planted; Path=/; Domain=localhost",
+			"content-security-policy": "default-src *",
+			"Cross-Origin-Opener-Policy": "unsafe-none",
+			"X-Injected": "1",
+			"Content-Disposition": "attachment; filename=orders.csv",
+			"Cache-Control": "public, max-age=86400",
+		} };
+	};`, "text/javascript")
+	mustWrite(t, ctx, st, slug, "functions/go.js", `module.exports = function () { return response.redirect("/thanks.html"); };`, "text/javascript")
+	writeMeta(t, ctx, st, slug, build.SiteMeta{OwnerID: testAdminUser, EnablesFunctions: true})
+	h := buildServerWithSandbox(t, st, snapSvc)
+
+	for _, base := range []string{"/s/" + slug, ""} {
+		req := httptest.NewRequest(http.MethodGet, base+"/api/hdr", nil)
+		req.Host = "localhost"
+		if base == "" {
+			req.Host = slug + ".localhost"
+		}
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("%q: status %d", base, res.Code)
+		}
+		hdr := res.Header()
+		for _, k := range []string{"Set-Cookie", "X-Injected", "Cross-Origin-Opener-Policy"} {
+			if v := hdr.Get(k); v != "" {
+				t.Errorf("%q: function set %s: %q", base, k, v)
+			}
+		}
+		if got := hdr.Get("Content-Security-Policy"); base != "" && !strings.HasPrefix(got, "sandbox ") {
+			t.Errorf("%q: function replaced the sandbox CSP: %q", base, got)
+		}
+		if got := hdr.Get("Cache-Control"); got != "no-store, private" {
+			t.Errorf("%q: Cache-Control = %q, want no-store kept", base, got)
+		}
+		if got := hdr.Get("Content-Disposition"); got != "attachment; filename=orders.csv" {
+			t.Errorf("%q: Content-Disposition dropped: %q", base, got)
+		}
+	}
+
+	res := pathMountGet(t, h, "/s/"+slug+"/api/go")
+	if res.Code != http.StatusSeeOther || res.Header().Get("Location") != "/thanks.html" {
+		t.Errorf("redirect: %d Location=%q", res.Code, res.Header().Get("Location"))
+	}
+}
