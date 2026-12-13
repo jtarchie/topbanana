@@ -19,6 +19,7 @@ import (
 	"github.com/jtarchie/topbanana/internal/build"
 	"github.com/jtarchie/topbanana/internal/events"
 	"github.com/jtarchie/topbanana/internal/portable"
+	"github.com/jtarchie/topbanana/internal/server"
 	"github.com/jtarchie/topbanana/internal/snapshot"
 )
 
@@ -346,4 +347,34 @@ func entryNames(m map[string][]byte) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// Audit (low): every export buffered its whole archive and nothing bounded how many ran at once; six slow-read exports held 588 MB on a 256 MB VM.
+func TestExportHandler_BoundedConcurrency(t *testing.T) {
+	st := minioStore(t)
+	ctx := context.Background()
+	snapSvc := snapshot.New(st, 0)
+	slug := "xpcap-" + freshSlug(t)[len("srvtest-"):]
+	cleanupSlug(t, ctx, st, snapSvc, slug)
+	mustWrite(t, ctx, st, slug, "index.html", "<h1>x</h1>", "text/html")
+	writeMeta(t, ctx, st, slug, build.SiteMeta{Template: "blank", OwnerID: testAdminUser})
+	handler := buildServer(t, st, snapSvc)
+
+	get := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/export/"+slug, nil)
+		req.Host = "localhost"
+		req.AddCookie(testSessionCookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	release := server.FillExportSlots()
+	busy := get()
+	release()
+	if busy.Code != http.StatusTooManyRequests || busy.Header().Get("Content-Disposition") != "" {
+		t.Errorf("export with every slot taken: %d, Content-Disposition %q", busy.Code, busy.Header().Get("Content-Disposition"))
+	}
+	if ok := get(); ok.Code != http.StatusOK || ok.Body.Len() == 0 {
+		t.Errorf("export after release: %d, %d bytes", ok.Code, ok.Body.Len())
+	}
 }

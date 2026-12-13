@@ -99,13 +99,23 @@ var (
 // archive. SiteMeta is supplied by the caller so this package doesn't have
 // to depend on the meta read path.
 func Export(ctx context.Context, st *store.Store, slug string, meta build.SiteMeta) ([]byte, error) {
+	var buf bytes.Buffer
+	err := ExportTo(ctx, &buf, st, slug, meta)
+	if err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// ExportTo is Export streamed into w, so memory is one file at a time rather than the whole archive. Nothing is written before the listing succeeds; a later error leaves w holding a truncated archive, which Import rejects.
+func ExportTo(ctx context.Context, w io.Writer, st *store.Store, slug string, meta build.SiteMeta) error {
 	if slug == "" {
-		return nil, errors.New("portable: slug is empty")
+		return errors.New("portable: slug is empty")
 	}
 
 	files, err := st.List(ctx, slug)
 	if err != nil {
-		return nil, fmt.Errorf("list slug %s: %w", slug, err)
+		return fmt.Errorf("list slug %s: %w", slug, err)
 	}
 
 	now := time.Now().UTC()
@@ -118,18 +128,17 @@ func Export(ctx context.Context, st *store.Store, slug string, meta build.SiteMe
 	}
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
-		return nil, fmt.Errorf("marshal manifest: %w", err)
+		return fmt.Errorf("marshal manifest: %w", err)
 	}
 
-	var buf bytes.Buffer
-	aw, err := archive.NewWriter(&buf)
+	aw, err := archive.NewWriter(w)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // archive.NewWriter already contextualizes
+		return err //nolint:wrapcheck // archive.NewWriter already contextualizes
 	}
 
 	err = aw.WriteFile(ManifestPath, manifestBytes, "application/json", nil, now)
 	if err != nil {
-		return nil, fmt.Errorf("write manifest entry: %w", err)
+		return fmt.Errorf("write manifest entry: %w", err)
 	}
 
 	for _, p := range files {
@@ -138,22 +147,22 @@ func Export(ctx context.Context, st *store.Store, slug string, meta build.SiteMe
 		}
 		obj, readErr := st.Read(ctx, slug, p)
 		if readErr != nil {
-			return nil, fmt.Errorf("read %s/%s: %w", slug, p, readErr)
+			return fmt.Errorf("read %s/%s: %w", slug, p, readErr)
 		}
 		if obj.Content == "" {
 			continue
 		}
 		writeErr := aw.WriteFile(p, []byte(obj.Content), obj.ContentType, obj.Metadata, now)
 		if writeErr != nil {
-			return nil, fmt.Errorf("tar write %s: %w", p, writeErr)
+			return fmt.Errorf("tar write %s: %w", p, writeErr)
 		}
 	}
 
 	err = aw.Close()
 	if err != nil {
-		return nil, err //nolint:wrapcheck // archive.Close already contextualizes
+		return err //nolint:wrapcheck // archive.Close already contextualizes
 	}
-	return buf.Bytes(), nil
+	return nil
 }
 
 // Import validates `archive` against the size/count caps, decompresses it,
