@@ -13,7 +13,7 @@ require (
 	github.com/aws/smithy-go v1.30.0
 	github.com/chromedp/cdproto v0.0.0-20260922220944-a19bff23514f
 	github.com/chromedp/chromedp v0.16.0
-	github.com/dop251/goja v0.0.0-20261212133855-a8f0896b366b
+	github.com/dop251/goja v0.0.0-20261212152308-d06156346660
 	github.com/egregors/passkey v1.1.2
 	github.com/go-resty/resty/v2 v2.17.2
 	github.com/go-webauthn/webauthn v0.18.2
