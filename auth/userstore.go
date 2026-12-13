@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -114,6 +115,10 @@ func (s *UserStore) lockFor(email string) *sync.Mutex {
 // can be used to warm the cache or refresh after an external write.
 func (s *UserStore) Load(ctx context.Context, email string) (*User, error) {
 	email = NormalizeEmail(email)
+	// The anonymous ceremony hands us the raw username, which becomes a bucket key; nothing key-shaped reaches the store.
+	if !plausibleEmail(email) {
+		return nil, ErrUserNotFound
+	}
 	obj, err := s.blobs.Get(ctx, userKey(email))
 	if err != nil {
 		return nil, fmt.Errorf("auth: read user %s: %w", email, err)
@@ -128,6 +133,18 @@ func (s *UserStore) Load(ctx context.Context, email string) (*User, error) {
 	}
 	s.cache.Add(email, cachedUser{user: user, inserted: time.Now()})
 	return user, nil
+}
+
+func plausibleEmail(email string) bool {
+	if !strings.Contains(email, "@") {
+		return false
+	}
+	for _, r := range email {
+		if r == '/' || r == '\\' || r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // LookupCached returns the user from the ARC cache, or hits S3 on a miss

@@ -33,7 +33,7 @@ func (a *Auth) SetEnrollmentCookie(w http.ResponseWriter, r *http.Request, email
 func (a *Auth) MountRoutes(mux *http.ServeMux, path string) {
 	inner := http.NewServeMux()
 	a.Passkey.MountRoutes(inner, path)
-	mux.Handle(path, a.withHostCookies(a.enrollmentGate(path, inner)))
+	mux.Handle(path, a.withHostCookies(scrubErrors(a.enrollmentGate(path, inner))))
 }
 
 func (a *Auth) enrollmentGate(path string, next http.Handler) http.Handler {
@@ -62,9 +62,49 @@ func (a *Auth) enrollmentGate(path string, next http.Handler) http.Handler {
 	})
 }
 
-// refuseEnrollment answers exactly as Create's refusal does, so the gate adds no oracle for who holds a grant.
+// refuseEnrollment's body is replaced by scrubErrors like every other refusal, so the gate adds no oracle for who holds a grant.
 func refuseEnrollment(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusBadRequest)
-	_ = json.NewEncoder(w).Encode("can't create user: " + ErrEnrollmentNotAllowed.Error())
+}
+
+// ceremonyFailed is every ceremony refusal's body: the library writes its raw error chain (storage keys, request ids, "no credentials" vs "not found") to anonymous callers.
+const ceremonyFailed = "passkey request failed"
+
+// scrubErrors buffers the ceremony's response and swaps any non-2xx body for ceremonyFailed; headers (Set-Cookie) pass through untouched.
+func scrubErrors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sw := &scrubWriter{ResponseWriter: w}
+		next.ServeHTTP(sw, r)
+		if sw.status == 0 {
+			sw.status = http.StatusOK
+		}
+		if sw.status < 300 {
+			w.WriteHeader(sw.status)
+			_, _ = w.Write(sw.buf.Bytes())
+			return
+		}
+		w.Header().Del("Content-Length")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(sw.status)
+		_ = json.NewEncoder(w).Encode(ceremonyFailed)
+	})
+}
+
+type scrubWriter struct {
+	http.ResponseWriter
+	status int
+	buf    bytes.Buffer
+}
+
+func (w *scrubWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+}
+
+func (w *scrubWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.buf.Write(b) //nolint:wrapcheck
 }

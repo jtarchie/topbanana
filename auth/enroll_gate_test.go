@@ -115,3 +115,31 @@ func TestEnrollmentGate_FinishAfterRevokeRefused(t *testing.T) {
 		t.Fatalf("credential persisted: %d", len(after.Credentials))
 	}
 }
+
+// Audit: the ceremony mux wrote raw storage errors and told "no such account" apart from "account with no passkey" to anonymous callers.
+func TestCeremonyErrorsAreScrubbed(t *testing.T) {
+	t.Parallel()
+	a, _, probe := enrollRig(t)
+	mux := http.NewServeMux()
+	a.MountRoutes(mux, "/auth/")
+	login := func(username string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/auth/passkey/loginBegin", strings.NewReader(`{"username":"`+username+`"}`))
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	pending := login(probe)
+	unknown := login("nobody+" + freshSuffix() + "@example.com")
+	traversal := login(`../../x\u0000y`)
+	for _, rec := range []*httptest.ResponseRecorder{pending, unknown, traversal} {
+		if rec.Code == http.StatusOK {
+			t.Fatalf("loginBegin succeeded for an account with no passkey: %s", rec.Body.String())
+		}
+		if rec.Body.String() != unknown.Body.String() {
+			t.Errorf("bodies differ by account state:\n %s\n %s", rec.Body.String(), unknown.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "_auth") || strings.Contains(rec.Body.String(), "user") {
+			t.Errorf("raw error leaked: %s", rec.Body.String())
+		}
+	}
+}
