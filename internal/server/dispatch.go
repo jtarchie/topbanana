@@ -13,11 +13,8 @@ import (
 	"github.com/jtarchie/topbanana/auth"
 )
 
-// maxOverrideBodyBytes caps how much of an urlencoded body the `_method` probe
-// reads before restoring it. Mirrors net/http's own ParseForm limit (10 MiB)
-// so behavior matches what r.PostFormValue would previously have allowed; the
-// /api/* path enforces its own (smaller) maxAPIBodyBytes cap downstream.
-const maxOverrideBodyBytes = 10 << 20
+// maxOverrideBodyBytes bounds the pre-auth `_method` probe: every override form in templates/ is a few fields (rename, delete, quotas, undo), and anything bigger is never read here.
+const maxOverrideBodyBytes = 64 << 10
 
 // methodOverrideMiddleware lets an HTML form — which can only emit GET or POST —
 // drive a PATCH/PUT/DELETE route by carrying the intended verb in a `_method`
@@ -41,7 +38,9 @@ func methodOverrideMiddleware() echo.MiddlewareFunc {
 				// raw body itself — still sees a full request.form for native
 				// <form method=post> submissions. PostFormValue alone would drain
 				// r.Body to EOF and silently empty request.form.
-				if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+				// Unknown or oversized length: skip the probe rather than read (or truncate) a body before routing and auth.
+				if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") &&
+					r.ContentLength >= 0 && r.ContentLength <= maxOverrideBodyBytes {
 					formMethod := parseFormPreservingBody(r)
 					if override == "" {
 						override = formMethod
