@@ -10,7 +10,12 @@ import (
 	"github.com/labstack/echo/v5"
 )
 
+// httpErr keeps a 5xx cause out of Message: the JSON error branch returns Message verbatim, and a wrapped store error names S3 keys and backend request ids. The cause stays wrapped, so the request log still has it. A 4xx keeps the detail, which is the caller's to fix.
 func httpErr(code int, msg string, err error) *echo.HTTPError {
+	if code >= http.StatusInternalServerError {
+		he, _ := echo.NewHTTPError(code, msg).Wrap(err).(*echo.HTTPError)
+		return he
+	}
 	return echo.NewHTTPError(code, fmt.Sprintf("%s: %s", msg, err))
 }
 

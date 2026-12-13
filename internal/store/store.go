@@ -271,7 +271,8 @@ func cloneMetadata(m map[string]string) map[string]string {
 // `slug/../other/...` that escape the per-tenant prefix. Exported so the server
 // proxy/validatePage path can share this exact rule instead of re-deriving it.
 func ValidateObjectPath(path string) error {
-	if strings.Contains(path, "..") || strings.HasPrefix(path, "/") || strings.Contains(path, `\`) {
+	// A "." segment names the same object on some backends and an invalid key on others; either way it slips past HasPrefix guards on reserved dirs.
+	if strings.Contains(path, "..") || strings.HasPrefix(path, "/") || strings.Contains(path, `\`) || strings.Contains("/"+path+"/", "/./") {
 		return fmt.Errorf("invalid object path %q", path)
 	}
 	return nil

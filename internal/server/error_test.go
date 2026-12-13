@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -39,5 +40,20 @@ func TestErrorCopyForStatus(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Audit (low): a 5xx built by httpErr carried the wrapped chain (S3 key, backend error, request ids) in Message, which the JSON branch returns verbatim.
+func TestHTTPErr_5xxKeepsCauseOutOfMessage(t *testing.T) {
+	cause := errors.New("get probesite/./_state/data.json: XMinioInvalidResourceName RequestID=abc")
+	he := httpErr(http.StatusInternalServerError, "read object", cause)
+	if he.Message != "read object" {
+		t.Errorf("5xx message = %q, want the static prefix only", he.Message)
+	}
+	if !errors.Is(he, cause) {
+		t.Error("cause must stay wrapped for the request log")
+	}
+	if got := httpErr(http.StatusBadRequest, "pick one", errors.New("bad ttl")).Message; got != "pick one: bad ttl" {
+		t.Errorf("4xx message = %q, want the actionable detail kept", got)
 	}
 }
