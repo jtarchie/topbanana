@@ -26,19 +26,28 @@ import (
 // real-session wiring is covered by an integration test in the host app.
 func newOAuthTestServer(t *testing.T) *Server {
 	t.Helper()
+	return newOAuthTestServerOn(t, blob.NewMemory())
+}
+
+func newOAuthTestServerOn(t *testing.T, b blob.Blobs) *Server {
+	t.Helper()
 	s, err := New(Config{
-		Blobs:   blob.NewMemory(),
+		Blobs:   b,
 		BaseURL: "https://app.example",
 		Secret:  "test-oauth-secret",
 		CurrentUser: func(*echo.Context) (string, bool) {
 			return currentUser.Load().(userResult).email, currentUser.Load().(userResult).ok
+		},
+		Generation: func(context.Context, string) (string, error) {
+			g := generation.Load().(genResult)
+			return g.gen, g.err
 		},
 		Prefix: oauthTestPrefix(t),
 	})
 	if err != nil {
 		t.Fatalf("oauth.New: %v", err)
 	}
-	t.Cleanup(func() { signOut() })
+	t.Cleanup(func() { signOut(); setGeneration("", nil) })
 	return s
 }
 
@@ -56,6 +65,20 @@ var currentUser = func() *atomic.Value {
 	v.Store(userResult{})
 	return v
 }()
+
+type genResult struct {
+	gen string
+	err error
+}
+
+// generation backs Config.Generation the way currentUser backs CurrentUser.
+var generation = func() *atomic.Value {
+	v := &atomic.Value{}
+	v.Store(genResult{})
+	return v
+}()
+
+func setGeneration(gen string, err error) { generation.Store(genResult{gen: gen, err: err}) }
 
 func signIn(email string) { currentUser.Store(userResult{email: email, ok: true}) }
 func signOut()            { currentUser.Store(userResult{}) }

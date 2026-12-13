@@ -42,6 +42,7 @@ func (s *Server) newOAuthServer() (*oauth.Server, error) {
 		BaseURL:     s.mcpBaseURL(),
 		Secret:      s.mcpSecret,
 		CurrentUser: s.currentSessionEmail,
+		Generation:  s.auth.Generation,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("server: build oauth server: %w", err)
@@ -54,7 +55,7 @@ func (s *Server) newOAuthServer() (*oauth.Server, error) {
 func (s *Server) mountMCP(e *echo.Echo) {
 	s.mcpOAuth.Mount(e)
 
-	verifier := auth.MCPTokenVerifier(s.mcpSecret)
+	verifier := s.auth.MCPVerifier(s.mcpSecret)
 	protected := mcpauth.RequireBearerToken(verifier, &mcpauth.RequireBearerTokenOptions{
 		ResourceMetadataURL: s.mcpOAuth.ResourceMetadataURL(),
 		Scopes:              []string{auth.MCPScope},

@@ -147,6 +147,9 @@ func (s *memAuthSessionStore) sweep(interval time.Duration) {
 type UserSessionStore struct {
 	blobs blob.Blobs
 	cache *lru.Cache[string, cachedSession]
+	// onRevokeAll runs first in RevokeAllForUser; New wires it to
+	// UserStore.RotateGeneration.
+	onRevokeAll func(ctx context.Context, email string) error
 }
 
 type cachedSession struct {
@@ -259,6 +262,14 @@ func (s *UserSessionStore) load(ctx context.Context, token string) (*passkey.Use
 // the session list, which is fine at our scale.
 func (s *UserSessionStore) RevokeAllForUser(ctx context.Context, email string) error {
 	email = NormalizeEmail(email)
+	// MCP credentials are not sessions, so deleting sessions alone leaves a
+	// leaked refresh token renewing forever. Rotating the account generation
+	// ends them all. A failure still sweeps the sessions below, then fails
+	// the call: reporting "signed out everywhere" with MCP live is the bug.
+	var rotateErr error
+	if s.onRevokeAll != nil {
+		rotateErr = s.onRevokeAll(ctx, email)
+	}
 	keys, err := s.blobs.List(ctx, sessionStorePrefix)
 	if err != nil {
 		return fmt.Errorf("auth: list sessions: %w", err)
@@ -293,6 +304,9 @@ func (s *UserSessionStore) RevokeAllForUser(ctx context.Context, email string) e
 		// cache entry (session still honoured) is worse than a stale S3 object.
 		token := strings.TrimSuffix(strings.TrimPrefix(key, sessionStorePrefix), ".json")
 		s.cache.Remove(token)
+	}
+	if rotateErr != nil {
+		return fmt.Errorf("auth: rotate generation: %w", rotateErr)
 	}
 	if firstErr != nil {
 		return fmt.Errorf("auth: revoke sessions: %w", firstErr)

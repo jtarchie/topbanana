@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -131,6 +132,7 @@ func New(cfg Config) (*Auth, error) {
 		return nil, err
 	}
 	invites := NewInviteStore(cfg.Blobs)
+	sessions.onRevokeAll = users.RotateGeneration
 
 	opts := []passkey.Option{
 		passkey.WithLogger(slogLogger{}),
@@ -192,9 +194,10 @@ func (a *Auth) Bootstrap(ctx context.Context) (string, error) {
 	}
 	if errors.Is(err, ErrUserNotFound) {
 		user = &User{
-			Email:   a.cfg.SuperAdminEmail,
-			Role:    RoleSuperAdmin,
-			Created: time.Now().UTC(),
+			Email:      a.cfg.SuperAdminEmail,
+			Role:       RoleSuperAdmin,
+			Created:    time.Now().UTC(),
+			Generation: rand.Text(),
 		}
 		saveErr := a.Users.Save(ctx, user)
 		if saveErr != nil {

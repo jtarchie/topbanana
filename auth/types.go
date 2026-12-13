@@ -139,6 +139,16 @@ type User struct {
 	EnrollUntil time.Time `json:"enroll_until,omitempty"`
 	// EnrollKey is sha256(hex) of the one-time secret held in the opening browser's cookie, so the grant is not usable by anyone who merely knows the address.
 	EnrollKey string `json:"enroll_key,omitempty"`
+	// Generation names this incarnation of the account. Every MCP credential
+	// (access JWT, refresh chain) carries the value it was issued under and
+	// is refused once it differs. It is replaced on revoke-all (sign out
+	// everywhere, admin revoke, disable, delete), and a re-invited address
+	// gets a fresh one, so neither a leaked refresh token nor a deleted
+	// account's bearer outlives the event. Opaque rather than a counter: a
+	// counter restarts with the record, and a re-created account would match.
+	// Empty on records from before it existed, which matches the empty value
+	// their tokens carry, so introducing it signed nobody out.
+	Generation string `json:"generation,omitempty"`
 }
 
 // MayEnroll reports whether the account currently holds a live enrollment

@@ -50,13 +50,20 @@ const (
 // middleware reads; everything else is RFC 7519 registered claims.
 type mcpClaims struct {
 	Scopes []string `json:"scope,omitempty"`
+	// Generation is the account's User.Generation at issue; see there.
+	Generation string `json:"gen,omitempty"`
 	jwt.RegisteredClaims
 }
 
-// MintMCPToken signs a bearer JWT for email valid for ttl. secret is the HMAC
-// signing key (the --mcp-secret flag); an empty secret is a configuration error
-// because it would make every token forgeable.
-func MintMCPToken(secret, email string, ttl time.Duration) (string, error) {
+// generationKey is where MCPTokenVerifier leaves the token's generation in
+// TokenInfo.Extra, for Auth.MCPVerifier to compare.
+const generationKey = "gen"
+
+// MintMCPToken signs a bearer JWT for email, under the account's generation,
+// valid for ttl. secret is the HMAC signing key (the --mcp-secret flag); an
+// empty secret is a configuration error because it would make every token
+// forgeable.
+func MintMCPToken(secret, email, generation string, ttl time.Duration) (string, error) {
 	if secret == "" {
 		return "", errors.New("auth: mcp secret not configured")
 	}
@@ -66,7 +73,8 @@ func MintMCPToken(secret, email string, ttl time.Duration) (string, error) {
 	}
 	now := time.Now()
 	claims := mcpClaims{
-		Scopes: []string{MCPScope},
+		Scopes:     []string{MCPScope},
+		Generation: generation,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   email,
 			Audience:  jwt.ClaimStrings{mcpAudience},
@@ -117,6 +125,53 @@ func MCPTokenVerifier(secret string) mcpauth.TokenVerifier {
 			Scopes:     claims.Scopes,
 			Expiration: expiration,
 			UserID:     claims.Subject,
+			Extra:      map[string]any{generationKey: claims.Generation},
 		}, nil
 	}
+}
+
+// errAccountLookup is what a store failure during verification reports. The
+// SDK answers a non-ErrInvalidToken error with a 500 and its text, so it
+// names nothing internal; and it is not a 401, which would send a client off
+// to refresh over a blip.
+var errAccountLookup = errors.New("auth: account lookup failed")
+
+// MCPVerifier is MCPTokenVerifier plus the account check: the token's
+// generation must still be the account's. That is what stops a bearer
+// minted before "sign out everywhere", or for a deleted account whose
+// address was re-invited, from acting now. Reads through the user cache, so
+// another instance's revoke reaches this one within userCacheTTL.
+func (a *Auth) MCPVerifier(secret string) mcpauth.TokenVerifier {
+	verify := MCPTokenVerifier(secret)
+	return func(ctx context.Context, token string, r *http.Request) (*mcpauth.TokenInfo, error) {
+		info, err := verify(ctx, token, r)
+		if err != nil {
+			return nil, err
+		}
+		user, err := a.Users.LookupCached(ctx, info.UserID)
+		if errors.Is(err, ErrUserNotFound) {
+			// No account, so nothing for the token to act on: every tool
+			// resolves its caller and refuses an unknown one. A re-created
+			// account is the case that needs this check, and it has a record.
+			return info, nil
+		}
+		if err != nil {
+			return nil, errAccountLookup
+		}
+		if gen, _ := info.Extra[generationKey].(string); gen != user.Generation {
+			return nil, mcpauth.ErrInvalidToken
+		}
+		return info, nil
+	}
+}
+
+// Generation returns the account's current generation, read uncached: the
+// OAuth token endpoint stamps it into what it issues and compares a refresh
+// chain against it, and a stale read there would revive a revoked chain.
+func (a *Auth) Generation(ctx context.Context, email string) (string, error) {
+	user, err := a.Users.Load(ctx, email)
+	if err != nil {
+		return "", err
+	}
+	return user.Generation, nil
 }
