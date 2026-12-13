@@ -25,7 +25,7 @@ import (
 func (s *Server) registerGetDomainStatus(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_domain_status",
-		Description: "Diagnose the custom domains on a site the caller owns: the exact DNS records the domain needs, whether it currently resolves to this platform, and the TLS certificate state (issued / pending / failed) with the verbatim issuance error. Read-only — it never triggers issuance. Call this before telling a user to change anything; use check_domain to retry after they fix their DNS.",
+		Description: "Diagnose the custom domains on a site the caller owns: the exact DNS records the domain needs, whether it currently resolves to this platform, and the TLS certificate state (issued / pending / failed) with the verbatim issuance error. Never triggers issuance; its one write is activating a pending domain whose verification record now exists. Call this before telling a user to change anything; use check_domain to retry after they fix their DNS.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getDomainStatusInput) (*mcp.CallToolResult, any, error) {
 		_, err := s.mcpUserAndAuthorize(ctx, in.Slug)
 		if err != nil {
@@ -109,6 +109,9 @@ func (s *Server) attachDomain(ctx context.Context, slug, raw string) (string, bo
 	if containsHost(meta.Domains, host) || containsHost(meta.PendingDomains, host) {
 		s.verifyPending(ctx, slug)
 		return host, false, s.build.ReadMeta(ctx, slug), nil
+	}
+	if len(meta.Domains)+len(meta.PendingDomains) >= maxDomainsPerSite {
+		return "", false, build.SiteMeta{}, fmt.Errorf("at most %d custom domains per site", maxDomainsPerSite)
 	}
 	// DNS before the lock: a slow resolver must not stall every other site's domain change.
 	proven := s.provesControl(ctx, slug, meta.OwnerID, host)

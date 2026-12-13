@@ -73,8 +73,8 @@ func TestRebuildIndexes_LegacyDottedDomains(t *testing.T) {
 			t.Errorf("lookupCustomDomain(%q) = %q, %v; want the canonical claim", h, slug, ok)
 		}
 	}
-	if !s.HostAllowed("shop.example.") {
-		t.Error("HostAllowed(shop.example.) = false; want the dotted spelling of a claimed host allowed")
+	if s.HostAllowed("shop.example.") || s.HostAllowed("localhost.") {
+		t.Error("HostAllowed accepted a dotted host; the dispatcher refuses that spelling, so autocert must too")
 	}
 }
 
@@ -181,5 +181,23 @@ func TestAttachDomain_CNAMEAndLateProof(t *testing.T) {
 	}
 	if slug, _ := s.registry.lookupCustomDomain("late.example"); slug != "cnamed" {
 		t.Fatalf("late.example routes to %q after verification", slug)
+	}
+}
+
+func TestAttachDomain_CapsDomainsPerSite(t *testing.T) {
+	t.Parallel()
+	s, st := newDomainTestServer(t)
+	ctx := context.Background()
+	seedSidecar(t, st, "site", build.SiteMeta{OwnerID: "a@example.com"})
+	s.resolver = fakeResolver{}
+	for i := range maxDomainsPerSite {
+		_, _, _, err := s.attachDomain(ctx, "site", fmt.Sprintf("h%d.example", i))
+		if err != nil {
+			t.Fatalf("attach %d: %v", i, err)
+		}
+	}
+	_, _, _, err := s.attachDomain(ctx, "site", "one-too-many.example")
+	if err == nil {
+		t.Fatal("attach past the cap succeeded; each pending host is a DNS round-trip per check")
 	}
 }

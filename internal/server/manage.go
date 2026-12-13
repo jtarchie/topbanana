@@ -85,7 +85,6 @@ type manageData struct {
 	DNSCNAMETarget string
 	// PendingDomains are claimed hosts that do not route until their verification record exists.
 	PendingDomains []pendingDomainView
-	CNAMEProves    bool
 	// Mail* back the mail card: the super-admin-only switch, retention, and
 	// the addresses. The messages themselves are on the Inbox tab.
 	MailEnabled   bool
@@ -222,7 +221,6 @@ func (s *sitesController) manageHandler(c *echo.Context) error {
 		Title:            meta.Title,
 		Domains:          strings.Join(append(slices.Clone(meta.Domains), meta.PendingDomains...), "\n"),
 		PendingDomains:   s.pendingDomainViews(slug, meta),
-		CNAMEProves:      s.cnameProves(),
 		FunctionsEnabled: tmpl != nil && tmpl.EnablesFunctions,
 		FunctionsByTmpl:  byTmpl,
 		PublicAPIEnabled: meta.EnablesPublicAPI,
@@ -331,14 +329,16 @@ func (s *sitesController) inboxHandler(c *echo.Context) error {
 }
 
 type pendingDomainView struct {
-	Host   string
-	Record dnsRecord
+	Host        string
+	Record      dnsRecord
+	CNAMEProves bool
 }
 
 func (s *Server) pendingDomainViews(slug string, meta build.SiteMeta) []pendingDomainView {
 	out := make([]pendingDomainView, 0, len(meta.PendingDomains))
 	for _, h := range meta.PendingDomains {
-		out = append(out, pendingDomainView{Host: h, Record: s.verifyRecord(slug, meta.OwnerID, canonicalHost(h))})
+		host := canonicalHost(h)
+		out = append(out, pendingDomainView{Host: h, Record: s.verifyRecord(slug, meta.OwnerID, host), CNAMEProves: s.cnameProvesFor(host)})
 	}
 	return out
 }

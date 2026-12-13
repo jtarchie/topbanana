@@ -236,5 +236,8 @@ func (s *Server) parseDomains(raw, owningSlug string) ([]string, error) {
 		seen[host] = true
 		out = append(out, host)
 	}
+	if len(out) > maxDomainsPerSite {
+		return nil, fmt.Errorf("at most %d custom domains per site", maxDomainsPerSite)
+	}
 	return out, nil
 }

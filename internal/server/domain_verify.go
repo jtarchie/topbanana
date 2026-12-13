@@ -28,7 +28,7 @@ func (s *Server) verifyRecord(slug, owner, host string) dnsRecord {
 		name = verifyTXTLabel
 	}
 	note := "proves you control " + host
-	if s.cnameProves() {
+	if s.cnameProvesFor(host) {
 		note += "; a CNAME straight to " + s.cnameTarget(slug) + " proves it too"
 	}
 	return dnsRecord{Type: "TXT", Name: name, Value: domainVerifyToken(slug, owner, host), Note: note}
@@ -37,11 +37,20 @@ func (s *Server) verifyRecord(slug, owner, host string) dnsRecord {
 // cnameProves: the CNAME only identifies a site when the target is per-site; a shared --custom-domain-cname override proves nothing about which tenant.
 func (s *Server) cnameProves() bool { return s.systemInfo.CustomDomainCNAME == "" }
 
+// cnameProvesFor: an apex takes ALIAS/flattening, which publishes addresses and never shows us a CNAME.
+func (s *Server) cnameProvesFor(host string) bool {
+	_, apex := zoneRelativeName(host)
+	return s.cnameProves() && !apex
+}
+
+// maxDomainsPerSite bounds routed plus pending hosts: each pending one costs a DNS round-trip on every check, and pending claims are non-exclusive.
+const maxDomainsPerSite = 20
+
 // provesControl accepts a CNAME to the site's own subdomain or the per-site TXT.
 func (s *Server) provesControl(ctx context.Context, slug, owner, host string) bool {
 	ctx, cancel := context.WithTimeout(ctx, dnsLookupTimeout)
 	defer cancel()
-	if s.cnameProves() {
+	if s.cnameProvesFor(host) {
 		cname, err := s.dns().LookupCNAME(ctx, host)
 		if err == nil && canonicalHost(cname) == canonicalHost(s.cnameTarget(slug)) {
 			return true
@@ -108,7 +117,10 @@ func (s *Server) annotatePending(slug string, meta build.SiteMeta, statuses []do
 		rec := s.verifyRecord(slug, meta.OwnerID, d.Domain)
 		d.Pending = true
 		d.Verification = &rec
-		d.Detail = d.Domain + " is claimed but not verified, so it does not route yet — create TXT " + rec.Name + " = " + rec.Value +
-			" (or a CNAME to " + s.cnameTarget(slug) + "), then re-check"
+		d.Detail = d.Domain + " is claimed but not verified, so it does not route yet — create TXT " + rec.Name + " = " + rec.Value
+		if s.cnameProvesFor(d.Domain) {
+			d.Detail += " (or a CNAME to " + s.cnameTarget(slug) + ")"
+		}
+		d.Detail += ", then re-check"
 	}
 }
