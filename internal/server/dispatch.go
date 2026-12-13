@@ -103,7 +103,7 @@ func (s *Server) subdomainMiddleware() echo.MiddlewareFunc {
 	})
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
-			host := stripPort(c.Request().Host)
+			host := canonicalHost(stripPort(c.Request().Host))
 
 			if host == s.domain || fallThroughHosts[host] {
 				return next(c)
@@ -310,7 +310,7 @@ func hstsMiddleware() echo.MiddlewareFunc {
 // with hosts like "whm.whm.x.apps.jtarchie.com" would each trigger a new LE
 // issuance attempt and burn the 50/week per-registered-domain rate limit.
 func (s *Server) HostAllowed(host string) bool {
-	host = strings.ToLower(stripPort(host))
+	host = canonicalHost(stripPort(host))
 	if host == s.domain || fallThroughHosts[host] {
 		return true
 	}

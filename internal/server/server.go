@@ -227,7 +227,7 @@ func New(d Deps) (*echo.Echo, *Server) {
 		tpl:           tpl,
 		systemInfo:    d.SystemInfo,
 		htmlMinifier:  newHTMLMinifier(),
-		registry:      newSiteRegistry(d.Store, d.Build),
+		registry:      newSiteRegistry(d.Store, d.Build, d.Domain),
 		certs:         d.Certs,
 		mcpSecret:     d.MCPSecret,
 		blobs:         d.Blobs,

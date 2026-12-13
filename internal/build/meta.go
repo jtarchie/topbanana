@@ -121,14 +121,15 @@ func (svc *Service) WriteMeta(ctx context.Context, slug string, meta SiteMeta) e
 	return nil
 }
 
-// NormalizeDomain lowercases and strips an optional port from a user-entered
-// host. Returns an error for empty input or anything that isn't a plausible
+// NormalizeDomain lowercases, strips an optional port and any trailing dot
+// (the FQDN spelling of the same host) from a user-entered host. Returns an error for empty input or anything that isn't a plausible
 // hostname (catches obvious typos like trailing slashes or schemes).
 func NormalizeDomain(raw string) (string, error) {
 	h := strings.ToLower(strings.TrimSpace(raw))
 	if i := strings.LastIndex(h, ":"); i != -1 {
 		h = h[:i]
 	}
+	h = strings.TrimRight(h, ".")
 	if h == "" {
 		return "", errors.New("empty domain")
 	}

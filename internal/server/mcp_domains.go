@@ -126,10 +126,11 @@ func (s *Server) registerDetachDomain(srv *mcp.Server) {
 			return nil, nil, fmt.Errorf("invalid domain: %w", err)
 		}
 		meta := s.build.ReadMeta(ctx, in.Slug)
-		detached := slices.Contains(meta.Domains, host)
+		isHost := func(d string) bool { return canonicalHost(d) == host }
+		detached := slices.ContainsFunc(meta.Domains, isHost)
 		if detached {
 			meta, err = s.persistDomains(ctx, in.Slug, func(m *build.SiteMeta) {
-				m.Domains = slices.DeleteFunc(slices.Clone(m.Domains), func(d string) bool { return d == host })
+				m.Domains = slices.DeleteFunc(slices.Clone(m.Domains), isHost)
 			})
 			if err != nil {
 				return nil, nil, err
