@@ -80,6 +80,9 @@ func (s *Server) validPreviewToken(ctx context.Context, slug, tok string) bool {
 	if !hmac.Equal([]byte(macHex), []byte(want)) {
 		return false
 	}
+	if !s.build.Live(slug, s.build.Epoch(slug)) {
+		return false
+	}
 	if s.auth == nil {
 		return true
 	}

@@ -16,6 +16,9 @@ import (
 // ErrBusy is Start's refusal when a run already owns the slug.
 var ErrBusy = errors.New("a build is already in progress for this site")
 
+// ErrRetired refuses a run on a deleted slug: the delete's own sweep and index rebuild are not done, so its old collaborators still pass access checks.
+var ErrRetired = errors.New("this site has been deleted")
+
 // retireWait bounds Retire; a run past it still cannot write, since its ctx is cancelled and its epoch is stale.
 const retireWait = 10 * time.Second
 
@@ -28,8 +31,11 @@ type siteRun struct {
 func (svc *Service) claimRun(slug string) (context.Context, uint64, func(), error) {
 	for attempt := 0; ; attempt++ {
 		ctx, epoch, release, prev := svc.tryClaimRun(slug)
-		if prev == nil {
+		if release != nil {
 			return ctx, epoch, release, nil
+		}
+		if prev == nil {
+			return nil, 0, nil, ErrRetired
 		}
 		// A run that already emitted its terminal status is only unwinding; a caller who saw "completed" should not get a 409.
 		st := svc.events.Get(slug)
@@ -46,6 +52,9 @@ func (svc *Service) claimRun(slug string) (context.Context, uint64, func(), erro
 func (svc *Service) tryClaimRun(slug string) (context.Context, uint64, func(), *siteRun) {
 	svc.lifeMu.Lock()
 	defer svc.lifeMu.Unlock()
+	if svc.tombs[slug] {
+		return nil, 0, nil, nil
+	}
 	if prev := svc.runs[slug]; prev != nil {
 		return nil, 0, nil, prev
 	}
@@ -75,12 +84,34 @@ func (svc *Service) Epoch(slug string) uint64 {
 	return svc.epochs[slug]
 }
 
-// Retire runs before deleteApp's sweep so nothing the old site started writes after it.
+// Live reports whether work that captured epoch may still write: same incarnation, not deleted since.
+func (svc *Service) Live(slug string, epoch uint64) bool {
+	svc.lifeMu.Lock()
+	defer svc.lifeMu.Unlock()
+	return !svc.tombs[slug] && svc.epochs[slug] == epoch
+}
+
+// Revive opens a new incarnation once a creator has won the slug; the epoch bump stales anything captured while it lay deleted.
+func (svc *Service) Revive(slug string) {
+	svc.lifeMu.Lock()
+	defer svc.lifeMu.Unlock()
+	if svc.epochs == nil {
+		svc.epochs = map[string]uint64{}
+	}
+	delete(svc.tombs, slug)
+	svc.epochs[slug]++
+}
+
+// Retire runs before deleteApp's sweep and tombstones the slug until Revive, so nothing old or newly started writes after it.
 func (svc *Service) Retire(slug string) {
 	svc.lifeMu.Lock()
 	if svc.epochs == nil {
 		svc.epochs = map[string]uint64{}
 	}
+	if svc.tombs == nil {
+		svc.tombs = map[string]bool{}
+	}
+	svc.tombs[slug] = true
 	svc.epochs[slug]++
 	r := svc.runs[slug]
 	svc.lifeMu.Unlock()

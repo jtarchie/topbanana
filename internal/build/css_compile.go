@@ -82,7 +82,7 @@ func (svc *Service) OptimizeCSS(ctx context.Context, slug string) {
 	}
 
 	// The compile slot is a queue; a site deleted meanwhile may belong to someone else now.
-	if svc.Epoch(slug) != epoch {
+	if !svc.Live(slug, epoch) {
 		slog.Warn("css.optimize.retired", "slug", slug)
 		return
 	}
@@ -182,7 +182,7 @@ func compileSiteCSS(ctx context.Context, cli string, args []string, daisyDir str
 func (svc *Service) rewritePages(ctx context.Context, slug string, epoch uint64, pages []string, contents map[string]string) int {
 	rewritten := 0
 	for _, page := range pages {
-		if svc.Epoch(slug) != epoch {
+		if !svc.Live(slug, epoch) {
 			break
 		}
 		swapped, changed := swapSubstrateForLocalCSS(contents[page])

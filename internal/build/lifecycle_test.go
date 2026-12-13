@@ -12,6 +12,7 @@ import (
 
 	"github.com/jtarchie/topbanana/internal/editrec"
 	"github.com/jtarchie/topbanana/internal/events"
+	"github.com/jtarchie/topbanana/internal/store"
 )
 
 // TestRetire_CancelsInFlightRunBeforeSweep: a run on a deleted site must stop and leave nothing behind for the slug's next owner.
@@ -21,7 +22,7 @@ func TestRetire_CancelsInFlightRunBeforeSweep(t *testing.T) {
 	tracker := events.NewTracker()
 	t.Cleanup(tracker.Close)
 	runner := &scriptedRunner{runDelay: time.Minute}
-	svc := NewWithConfig(Config{Store: st, Events: tracker, Runner: runner, RecordEdit: true})
+	svc := NewWithConfig(Config{Store: st, Events: tracker, Runner: runner, RecordEdit: true, TailwindCLI: writeStubCLI(t, false)})
 	slug := buildSlug(t)
 	cleanupSlug(t, st, slug)
 	ctx := context.Background()
@@ -51,7 +52,13 @@ func TestRetire_CancelsInFlightRunBeforeSweep(t *testing.T) {
 	if len(rows) != 0 {
 		t.Errorf("retired run recorded %d transcripts", len(rows))
 	}
-	// The slug is free for its next owner's first build.
+	// A run started after the delete, before anyone re-claims the slug, must not get in.
+	err = svc.Start(Params{Slug: slug, Prompt: "late", LogKey: "edit"})
+	if !errors.Is(err, ErrRetired) {
+		t.Fatalf("start on a deleted slug = %v, want ErrRetired", err)
+	}
+	// The next owner's claim revives it.
+	svc.Revive(slug)
 	runner.runDelay = 0
 	err = svc.Start(Params{Slug: slug, Prompt: "new", LogKey: "edit"})
 	if err != nil {
@@ -172,5 +179,49 @@ func TestOptimizeCSS_QueuedCompileSkipsDeletedSite(t *testing.T) {
 	}
 	if strings.Contains(css.Content, ".old") {
 		t.Error("stale compile wrote app.css into the new owner's site")
+	}
+}
+
+// TestLive_StaleAcrossDeleteAndReclaim: an epoch captured while the slug lay deleted must not count as live once someone re-claims it.
+func TestLive_StaleAcrossDeleteAndReclaim(t *testing.T) {
+	t.Parallel()
+	svc := NewWithConfig(Config{})
+	const slug = "live-check"
+	before := svc.Epoch(slug)
+	if !svc.Live(slug, before) {
+		t.Fatal("fresh slug not live")
+	}
+	svc.Retire(slug)
+	during := svc.Epoch(slug)
+	if svc.Live(slug, before) || svc.Live(slug, during) {
+		t.Fatal("deleted slug reported live")
+	}
+	svc.Revive(slug)
+	if svc.Live(slug, during) {
+		t.Fatal("epoch captured while deleted is live after re-claim")
+	}
+	if !svc.Live(slug, svc.Epoch(slug)) {
+		t.Fatal("revived slug not live")
+	}
+}
+
+// TestCreateMeta_OneWinner: the sidecar create is the claim, so a second create on the same slug must lose even when both saw it free.
+func TestCreateMeta_OneWinner(t *testing.T) {
+	t.Parallel()
+	st := minioStoreForBuild(t)
+	svc := NewWithConfig(Config{Store: st})
+	slug := buildSlug(t)
+	cleanupSlug(t, st, slug)
+	ctx := context.Background()
+	err := svc.CreateMeta(ctx, slug, SiteMeta{OwnerID: "alice@test"})
+	if err != nil {
+		t.Fatalf("first create: %v", err)
+	}
+	err = svc.CreateMeta(ctx, slug, SiteMeta{OwnerID: "bob@test"})
+	if !errors.Is(err, store.ErrPrecondition) {
+		t.Fatalf("second create = %v, want ErrPrecondition", err)
+	}
+	if got := svc.ReadMeta(ctx, slug).OwnerID; got != "alice@test" {
+		t.Fatalf("owner = %q, want alice@test", got)
 	}
 }

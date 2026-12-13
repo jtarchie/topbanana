@@ -93,6 +93,7 @@ type Service struct {
 	lifeMu sync.Mutex
 	runs   map[string]*siteRun
 	epochs map[string]uint64
+	tombs  map[string]bool
 }
 
 // LLMFactory resolves a model identifier (typically "provider/name") to an
@@ -372,7 +373,7 @@ func (svc *Service) Start(p Params) error {
 	go func() {
 		defer release()
 		// A retired run reports nothing: its slug may already belong to someone else.
-		retired := func() bool { return svc.Epoch(p.Slug) != epoch }
+		retired := func() bool { return !svc.Live(p.Slug, epoch) }
 		// Tag the goroutine's root ctx with the per-run LogKey so the
 		// OpenRouter http.Transport (see internal/model/openrouter_cache.go)
 		// stamps x-session-id on every LLM call in this build/edit. Sticky

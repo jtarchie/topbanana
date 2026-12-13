@@ -846,6 +846,7 @@ func (s *Server) claimSlug(ctx context.Context, requested string, user *auth.Use
 	if err != nil {
 		return "", httpErr(http.StatusInternalServerError, "claim slug", err)
 	}
+	s.build.Revive(slug)
 	// Registered before return so the caller's next request authorizes and the first TLS handshake passes HostAllowed.
 	s.registry.markSlug(slug)
 	if owner != "" {

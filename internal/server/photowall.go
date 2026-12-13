@@ -118,7 +118,7 @@ func (s *Server) photoUploadHandler(c *echo.Context, slug string, epoch uint64) 
 		snap.Data[photowall.MetaKey(id)] = photo.ToMeta()
 
 		// The body is client-paced; a site deleted meanwhile may already be someone else's.
-		if s.build.Epoch(slug) != epoch {
+		if !s.build.Live(slug, epoch) {
 			return notFound()
 		}
 		err = s.state.Save(ctx, slug, snap)

@@ -49,6 +49,7 @@ func TestPhotoUpload_HeldAcrossDeleteDoesNotLand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("deleteApp: %v", err)
 	}
+	r.s.build.Revive(slug) // the next owner's claimSlug
 	r.seedSite(t, slug, build.SiteMeta{OwnerID: "b@reuse.test", Template: "photowall"})
 
 	_, _ = pw.Write(raw[len(raw)/2:])

@@ -90,7 +90,7 @@ func (s *Server) registerRunEdit(srv *mcp.Server) {
 			Tiers:      tiers,
 		})
 		if err != nil {
-			return nil, nil, mcpPlainErr(errors.New("a build is already in progress for this site — wait for it to finish"))
+			return nil, nil, mcpPlainErr(err)
 		}
 
 		st := s.waitForBuild(ctx, in.Slug, runEditWait(in.WaitSeconds))

@@ -184,6 +184,7 @@ func (s *sitesController) addCollaboratorHandler(c *echo.Context) error {
 // verbatim from the form rather than re-loading the user record: the grant has
 // to be removable even after the account is gone or disabled, and the stored
 // list is already canonical.
+// ponytail: an agent run the removed collaborator already started keeps going on the site until it ends; upgrade path: record the starter on the run table and cancel it here.
 func (s *sitesController) removeCollaboratorHandler(c *echo.Context) error {
 	slug, err := slugParam(c)
 	if err != nil {

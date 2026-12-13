@@ -34,6 +34,7 @@ func TestPreviewToken_DiesWithSiteAndAccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("deleteApp: %v", err)
 	}
+	r.s.build.Revive(slug) // the next owner's claimSlug
 	r.seedSite(t, slug, build.SiteMeta{OwnerID: "alice@reuse.test", Private: true})
 	if r.s.validPreviewToken(ctx, slug, aliceTok) {
 		t.Error("token minted for the deleted site validates on its successor")
