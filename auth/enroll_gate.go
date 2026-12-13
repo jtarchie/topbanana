@@ -71,7 +71,7 @@ func refuseEnrollment(w http.ResponseWriter) {
 // ceremonyFailed is every ceremony refusal's body: the library writes its raw error chain (storage keys, request ids, "no credentials" vs "not found") to anonymous callers.
 const ceremonyFailed = "passkey request failed"
 
-// scrubErrors buffers the ceremony's response and swaps any non-2xx body for ceremonyFailed; headers (Set-Cookie) pass through untouched.
+// scrubErrors buffers the ceremony's response and swaps any non-2xx body for ceremonyFailed.
 func scrubErrors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sw := &scrubWriter{ResponseWriter: w}
@@ -84,6 +84,8 @@ func scrubErrors(next http.Handler) http.Handler {
 			_, _ = w.Write(sw.buf.Bytes())
 			return
 		}
+		// Set-Cookie goes too: the library deletes the ceremony cookie only for an existing account, which would be the same oracle in a header.
+		w.Header().Del("Set-Cookie")
 		w.Header().Del("Content-Length")
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(sw.status)

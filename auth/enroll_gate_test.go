@@ -136,6 +136,9 @@ func TestCeremonyErrorsAreScrubbed(t *testing.T) {
 		if rec.Code == http.StatusOK {
 			t.Fatalf("loginBegin succeeded for an account with no passkey: %s", rec.Body.String())
 		}
+		if rec.Header().Get("Set-Cookie") != unknown.Header().Get("Set-Cookie") {
+			t.Errorf("Set-Cookie differs by account state: %q vs %q", rec.Header().Get("Set-Cookie"), unknown.Header().Get("Set-Cookie"))
+		}
 		if rec.Body.String() != unknown.Body.String() {
 			t.Errorf("bodies differ by account state:\n %s\n %s", rec.Body.String(), unknown.Body.String())
 		}
