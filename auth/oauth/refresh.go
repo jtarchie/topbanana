@@ -69,6 +69,9 @@ type refreshRecord struct {
 	// before these fields existed have neither and get no grace.
 	ConsumedAt time.Time `json:"consumed_at,omitzero"`
 	Successor  string    `json:"successor,omitempty"`
+	// Generation is the account's generation when the chain was issued
+	// (Config.Generation); a chain from an older one is refused.
+	Generation string `json:"generation,omitempty"`
 }
 
 func (st *mcpOAuthState) refreshPrefix() string { return st.prefix + "refresh/" }
@@ -108,7 +111,7 @@ func (st *mcpOAuthState) familyRevoked(ctx context.Context, family string) (bool
 // starts a new family when family is empty. Create-only: a grace retry writes
 // the same successor again, and overwriting it would un-consume a link the
 // client has since spent.
-func (st *mcpOAuthState) issueRefresh(ctx context.Context, email, clientID, family, token string) (string, error) {
+func (st *mcpOAuthState) issueRefresh(ctx context.Context, email, clientID, family, token, gen string) (string, error) {
 	if family == "" {
 		family = mcpRandomToken()
 	}
@@ -116,10 +119,11 @@ func (st *mcpOAuthState) issueRefresh(ctx context.Context, email, clientID, fami
 		token = mcpRandomToken()
 	}
 	body, err := json.Marshal(refreshRecord{
-		Email:    email,
-		ClientID: clientID,
-		Family:   family,
-		Expires:  time.Now().Add(refreshTTL),
+		Email:      email,
+		ClientID:   clientID,
+		Family:     family,
+		Expires:    time.Now().Add(refreshTTL),
+		Generation: gen,
 	})
 	if err != nil {
 		return "", fmt.Errorf("oauth: marshal refresh token: %w", err)

@@ -137,6 +137,16 @@ type User struct {
 	// grant is written by one request and read by the next, which on a
 	// multi-instance deploy is a different process.
 	EnrollUntil time.Time `json:"enroll_until,omitempty"`
+	// Generation names this incarnation of the account. Every MCP credential
+	// (access JWT, refresh chain) carries the value it was issued under and
+	// is refused once it differs. It is replaced on revoke-all (sign out
+	// everywhere, admin revoke, disable, delete), and a re-invited address
+	// gets a fresh one, so neither a leaked refresh token nor a deleted
+	// account's bearer outlives the event. Opaque rather than a counter: a
+	// counter restarts with the record, and a re-created account would match.
+	// Empty on records from before it existed, which matches the empty value
+	// their tokens carry, so introducing it signed nobody out.
+	Generation string `json:"generation,omitempty"`
 }
 
 // MayEnroll reports whether the account currently holds a live enrollment

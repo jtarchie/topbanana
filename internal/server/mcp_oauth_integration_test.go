@@ -44,6 +44,7 @@ func TestOAuthIntegration_PasskeySessionSatisfiesCurrentUser(t *testing.T) {
 		BaseURL:     srv.mcpBaseURL(),
 		Secret:      srv.mcpSecret,
 		CurrentUser: srv.currentSessionEmail,
+		Generation:  a.Generation,
 	})
 	if err != nil {
 		t.Fatalf("oauth.New: %v", err)

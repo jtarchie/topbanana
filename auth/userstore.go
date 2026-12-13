@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -141,6 +142,11 @@ func (s *UserStore) LookupCached(ctx context.Context, email string) (*User, erro
 
 // Save writes the user record back to S3 and invalidates the cache. Safe
 // to call concurrently for different emails; per-email writes serialize.
+//
+// It never changes an existing record's Generation: every caller saves a copy
+// it read earlier, and writing that copy's value back after a revoke would
+// revive the MCP credentials the revoke ended. RotateGeneration is the only
+// writer of it; a new record keeps the one it was built with.
 func (s *UserStore) Save(ctx context.Context, user *User) error {
 	email := NormalizeEmail(user.Email)
 	if email == "" {
@@ -152,6 +158,32 @@ func (s *UserStore) Save(ctx context.Context, user *User) error {
 	lock.Lock()
 	defer lock.Unlock()
 
+	stored, err := s.readLocked(ctx, email)
+	if err != nil {
+		return err
+	}
+	if stored != nil {
+		user.Generation = stored.Generation
+	}
+	return s.putLocked(ctx, user)
+}
+
+// readLocked reads the stored record under the caller's per-email lock; nil
+// with a nil error means there is none, or none that parses.
+func (s *UserStore) readLocked(ctx context.Context, email string) (*User, error) {
+	obj, err := s.blobs.Get(ctx, userKey(email))
+	if err != nil {
+		return nil, fmt.Errorf("auth: read user %s: %w", email, err)
+	}
+	stored := &User{}
+	if obj.Content == "" || json.Unmarshal([]byte(obj.Content), stored) != nil {
+		return nil, nil //nolint:nilnil // absent and unreadable both mean nothing to preserve
+	}
+	return stored, nil
+}
+
+func (s *UserStore) putLocked(ctx context.Context, user *User) error {
+	email := user.Email
 	body, err := json.Marshal(user)
 	if err != nil {
 		return fmt.Errorf("auth: marshal user %s: %w", email, err)
@@ -237,10 +269,11 @@ func (s *UserStore) CreateFromInvite(ctx context.Context, inv Invite) (*User, er
 		return nil, err
 	}
 	user := &User{
-		Email:   email,
-		Role:    inv.Role,
-		Meta:    inv.Meta,
-		Created: time.Now().UTC(),
+		Email:      email,
+		Role:       inv.Role,
+		Meta:       inv.Meta,
+		Created:    time.Now().UTC(),
+		Generation: rand.Text(),
 	}
 	err = s.Save(ctx, user)
 	if err != nil {
@@ -334,6 +367,23 @@ func (s *UserStore) Update(u passkey.User) error {
 	}
 	concrete.EnrollUntil = time.Time{}
 	return s.Save(context.Background(), concrete)
+}
+
+// RotateGeneration replaces the account's Generation, which ends every MCP
+// credential issued under the old one. An address with no record has nothing
+// to end, so that is not an error: the admin revoke accepts any address.
+func (s *UserStore) RotateGeneration(ctx context.Context, email string) error {
+	email = NormalizeEmail(email)
+	lock := s.lockFor(email)
+	lock.Lock()
+	defer lock.Unlock()
+
+	user, err := s.readLocked(ctx, email)
+	if err != nil || user == nil {
+		return err
+	}
+	user.Generation = rand.Text()
+	return s.putLocked(ctx, user)
 }
 
 // Get resolves a user by their WebAuthnID (the email bytes). Used by the

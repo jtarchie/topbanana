@@ -3,6 +3,7 @@ package oauth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+	"github.com/jtarchie/topbanana/auth"
 	"github.com/jtarchie/topbanana/auth/blob"
 )
 
@@ -479,7 +481,7 @@ func TestRefresh_RevocationSurvivesConcurrentRotation(t *testing.T) {
 			// revocation began; all that is left of it is the successor write.
 			var raced string
 			hook.fn = func() {
-				raced, err = s.st.issueRefresh(ctx, rec.Email, clientID, rec.Family, "")
+				raced, err = s.st.issueRefresh(ctx, rec.Email, clientID, rec.Family, "", rec.Generation)
 				if err != nil {
 					t.Errorf("issueRefresh: %v", err)
 				}
@@ -496,5 +498,54 @@ func TestRefresh_RevocationSurvivesConcurrentRotation(t *testing.T) {
 				t.Fatal("a link rotated during revocation kept refreshing — the revoked chain is still live")
 			}
 		})
+	}
+}
+
+// "Sign out everywhere", an admin revoke and account deletion all replace the
+// account generation. A refresh chain from before must stop renewing.
+func TestRefresh_RefusedOnceAccountGenerationChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		gen  string
+		err  error
+	}{
+		{"revoked", "gen-2", nil},
+		{"deleted", "", auth.ErrUserNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newOAuthTestServer(t)
+			setGeneration("gen-1", nil)
+			clientID, first := connect(t, s)
+
+			setGeneration(tc.gen, tc.err)
+			tok, status := refresh(t, s, clientID, first.RefreshToken)
+			if status == http.StatusOK {
+				t.Fatal("a refresh chain from before the revocation minted a new bearer")
+			}
+			if tok.Error != "invalid_grant" {
+				t.Fatalf("error = %q, want invalid_grant", tok.Error)
+			}
+		})
+	}
+}
+
+// A blip on the account lookup is not a verdict on the chain.
+func TestRefresh_GenerationLookupFailureIsTransient(t *testing.T) {
+	s := newOAuthTestServer(t)
+	clientID, first := connect(t, s)
+	setGeneration("", errors.New("store down"))
+	tok, status := refresh(t, s, clientID, first.RefreshToken)
+	if status != http.StatusServiceUnavailable || tok.Error != "temporarily_unavailable" {
+		t.Fatalf("= %d %q, want 503 temporarily_unavailable", status, tok.Error)
+	}
+}
+
+func TestNew_RequiresGeneration(t *testing.T) {
+	_, err := New(Config{
+		Blobs: blob.NewMemory(), BaseURL: "https://app.example", Secret: "s",
+		CurrentUser: func(*echo.Context) (string, bool) { return "", false },
+	})
+	if err == nil {
+		t.Fatal("New accepted a config with no Generation — refresh tokens would outlive every revocation")
 	}
 }
