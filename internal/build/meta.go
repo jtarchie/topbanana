@@ -121,6 +121,19 @@ func (svc *Service) WriteMeta(ctx context.Context, slug string, meta SiteMeta) e
 	return nil
 }
 
+// CreateMeta writes the sidecar only if none exists, so it can serve as the one-winner claim on a new slug; a lost race returns store.ErrPrecondition.
+func (svc *Service) CreateMeta(ctx context.Context, slug string, meta SiteMeta) error {
+	body, err := json.Marshal(meta)
+	if err != nil {
+		return fmt.Errorf("encode site meta: %w", err)
+	}
+	_, err = svc.store.WriteConditional(ctx, slug, MetaFile, string(body), "application/json", nil, "")
+	if err != nil {
+		return fmt.Errorf("create site meta: %w", err)
+	}
+	return nil
+}
+
 // NormalizeDomain lowercases and strips an optional port from a user-entered
 // host. Returns an error for empty input or anything that isn't a plausible
 // hostname (catches obvious typos like trailing slashes or schemes).

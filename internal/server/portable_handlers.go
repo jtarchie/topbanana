@@ -48,10 +48,9 @@ func (s *sitesController) exportHandler(c *echo.Context) error {
 }
 
 // importHandler accepts a tar.zst archive and materialises it as a new site
-// under a new slug owned by the caller. The slug is only registered in the
-// in-memory index after extraction succeeds, so a partial import never shows
-// up in /apps or in subdomain routing — failed imports tidy themselves and
-// leave no trace.
+// under a new slug owned by the caller. claimSlug registers the slug up front;
+// a failed import deletes its files and rebuilds the index, so it leaves no
+// trace in /apps or subdomain routing.
 func (s *sitesController) importHandler(c *echo.Context) error {
 	ctx := c.Request().Context()
 
@@ -94,8 +93,7 @@ func (s *sitesController) importHandler(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusRequestEntityTooLarge, fmt.Sprintf("archive exceeds %d bytes", portable.MaxArchiveBytes))
 	}
 
-	requested := strings.TrimSpace(c.FormValue("slug"))
-	slug, err := s.resolveSlug(ctx, requested)
+	slug, err := s.claimSlug(ctx, strings.TrimSpace(c.FormValue("slug")), caller, "")
 	if err != nil {
 		return err
 	}
@@ -108,6 +106,7 @@ func (s *sitesController) importHandler(c *echo.Context) error {
 		if cleanupErr != nil {
 			slog.Warn("import.cleanup_failed", "slug", slug, "err", cleanupErr)
 		}
+		s.registry.rebuildIndexesLogging(ctx)
 		return mapImportError(err)
 	}
 
@@ -125,11 +124,10 @@ func (s *sitesController) importHandler(c *echo.Context) error {
 		if cleanupErr != nil {
 			slog.Warn("import.cleanup_failed", "slug", slug, "err", cleanupErr)
 		}
+		s.registry.rebuildIndexesLogging(ctx)
 		return httpErr(http.StatusInternalServerError, "write imported meta", err)
 	}
 
-	s.registry.markSlug(slug)
-	s.registry.setOwner(slug, caller.Email)
 	s.snapshotBefore(ctx, slug, "import")
 	s.registry.rebuildIndexesLogging(ctx)
 
