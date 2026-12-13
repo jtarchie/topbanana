@@ -43,10 +43,12 @@ var legacyMetaFiles = []string{".bloomhollow.json", ".buildabear.json"}
 // that resolve to this site. Lowercased + port-stripped on write; the server
 // builds a reverse Host → slug index from them.
 type SiteMeta struct {
-	Template         string    `json:"template"`
-	Created          time.Time `json:"created"`
-	Domains          []string  `json:"domains,omitempty"`
-	EnablesFunctions bool      `json:"enables_functions,omitempty"`
+	Template string    `json:"template"`
+	Created  time.Time `json:"created"`
+	Domains  []string  `json:"domains,omitempty"`
+	// PendingDomains are claimed but not yet DNS-verified: never indexed, so they neither route nor block another site's claim.
+	PendingDomains   []string `json:"pending_domains,omitempty"`
+	EnablesFunctions bool     `json:"enables_functions,omitempty"`
 	// EnablesPublicAPI opts the site's /api/* routes out of the same-origin
 	// check applied to state-changing requests. Off by default so a freshly
 	// built site can't be drive-by-spammed from another origin. Turn on for
@@ -134,14 +136,15 @@ func (svc *Service) CreateMeta(ctx context.Context, slug string, meta SiteMeta) 
 	return nil
 }
 
-// NormalizeDomain lowercases and strips an optional port from a user-entered
-// host. Returns an error for empty input or anything that isn't a plausible
+// NormalizeDomain lowercases, strips an optional port and any trailing dot
+// (the FQDN spelling of the same host) from a user-entered host. Returns an error for empty input or anything that isn't a plausible
 // hostname (catches obvious typos like trailing slashes or schemes).
 func NormalizeDomain(raw string) (string, error) {
 	h := strings.ToLower(strings.TrimSpace(raw))
 	if i := strings.LastIndex(h, ":"); i != -1 {
 		h = h[:i]
 	}
+	h = strings.TrimRight(h, ".")
 	if h == "" {
 		return "", errors.New("empty domain")
 	}

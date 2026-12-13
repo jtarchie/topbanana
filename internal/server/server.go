@@ -105,6 +105,8 @@ type Deps struct {
 	Mail *mail.Store
 	// MailHostname is the MX host custom domains must point at; domain status checks against it.
 	MailHostname string
+	// Resolver answers custom-domain DNS checks; nil is net.DefaultResolver (tests inject a fake).
+	Resolver DomainResolver
 }
 
 // Server is the wired-up state shared across handlers.
@@ -139,6 +141,11 @@ type Server struct {
 	// the domain-status tools reach it without threading it through every
 	// signature. nil when the deployment doesn't terminate TLS.
 	certs CertProber
+	// resolver: read through s.dns(), which falls back to net.DefaultResolver for hand-built Servers.
+	resolver DomainResolver
+	// domainMu spans claim check, sidecar write and index rebuild: the check reads the index, so two claims interleaving both pass it.
+	// ponytail: process-local; fly.toml runs one machine. Multi-instance needs a conditional-create reservation object per host.
+	domainMu sync.Mutex
 
 	// mcpSecret signs MCP bearer tokens; empty leaves the MCP + OAuth routes
 	// unmounted. mcpOAuth is the auth/oauth authorization server, created in
@@ -231,8 +238,9 @@ func New(d Deps) (*echo.Echo, *Server) {
 		tpl:           tpl,
 		systemInfo:    d.SystemInfo,
 		htmlMinifier:  newHTMLMinifier(),
-		registry:      newSiteRegistry(d.Store, d.Build),
+		registry:      newSiteRegistry(d.Store, d.Build, d.Domain),
 		certs:         d.Certs,
+		resolver:      d.Resolver,
 		mcpSecret:     d.MCPSecret,
 		blobs:         d.Blobs,
 		linkChecker:   d.LinkChecker,
@@ -1096,6 +1104,21 @@ func (s *sitesController) settingsSubmitHandler(c *echo.Context) error {
 	if derr != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, derr.Error())
 	}
+	// Proof is checked before the lock (DNS is slow) and only for hosts not already routed; saving again re-checks pending ones.
+	cur := s.build.ReadMeta(ctx, slug)
+	proven := map[string]bool{}
+	for _, h := range domains {
+		if !containsHost(cur.Domains, h) && s.provesControl(ctx, slug, cur.OwnerID, h) {
+			proven[h] = true
+		}
+	}
+
+	s.domainMu.Lock()
+	defer s.domainMu.Unlock()
+	domains, derr = s.parseDomains(c.FormValue("domains"), slug)
+	if derr != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, derr.Error())
+	}
 
 	s.snapshotBefore(ctx, slug, snapshot.ReasonSettings)
 
@@ -1107,8 +1130,17 @@ func (s *sitesController) settingsSubmitHandler(c *echo.Context) error {
 	// survives the retry.
 	var added []string
 	_, err = s.build.UpdateMeta(ctx, slug, func(m *build.SiteMeta) {
-		added = newlyAddedDomains(m.Domains, domains)
-		m.Domains = domains
+		var routed, pending []string
+		for _, h := range domains {
+			if containsHost(m.Domains, h) || proven[h] {
+				routed = append(routed, h)
+			} else {
+				pending = append(pending, h)
+			}
+		}
+		added = newlyAddedDomains(m.Domains, routed)
+		m.Domains = routed
+		m.PendingDomains = pending
 		// Only honour the override when the template doesn't already enable
 		// functions. Templates that do (contact-form, guestbook, tiny-shop) keep
 		// functions on regardless of the per-site bit, so the form's checked-state
@@ -1125,6 +1157,6 @@ func (s *sitesController) settingsSubmitHandler(c *echo.Context) error {
 	}
 	s.registry.rebuildIndexesLogging(ctx)
 	s.preWarmCerts(added)
-	slog.Info("settings.save", "slug", slug, "user", callerEmail(c), "domains", len(domains), "private", c.FormValue("private") == "on")
+	slog.Info("settings.save", "slug", slug, "user", callerEmail(c), "domains", len(domains), "proven", len(proven), "private", c.FormValue("private") == "on")
 	return c.Redirect(http.StatusSeeOther, "/manage/"+slug) //nolint:wrapcheck
 }

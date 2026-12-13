@@ -62,7 +62,7 @@ func (s *Server) restoreSnapshot(ctx context.Context, slug, key string, superAdm
 		return fmt.Errorf("restore: %w", err)
 	}
 	_, err = s.build.UpdateMeta(ctx, slug, func(m *build.SiteMeta) {
-		m.OwnerID, m.Collaborators, m.Domains, m.Private = cur.OwnerID, cur.Collaborators, cur.Domains, cur.Private
+		m.OwnerID, m.Collaborators, m.Domains, m.PendingDomains, m.Private = cur.OwnerID, cur.Collaborators, cur.Domains, cur.PendingDomains, cur.Private
 		if !superAdmin {
 			m.MailEnabled = cur.MailEnabled
 		}

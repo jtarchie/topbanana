@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/jtarchie/mailcatch/mailstore"
@@ -82,6 +83,8 @@ type manageData struct {
 	// the deployment sets one). Rendered verbatim into the copy-paste DNS
 	// instructions — see Server.cnameTarget for why it's per-site.
 	DNSCNAMETarget string
+	// PendingDomains are claimed hosts that do not route until their verification record exists.
+	PendingDomains []pendingDomainView
 	// Mail* back the mail card: the super-admin-only switch, retention, and
 	// the addresses. The messages themselves are on the Inbox tab.
 	MailEnabled   bool
@@ -216,7 +219,8 @@ func (s *sitesController) manageHandler(c *echo.Context) error {
 	return s.render(c, "manage", manageData{
 		Chrome:           s.siteChrome(c, slug, meta.Title, "manage"),
 		Title:            meta.Title,
-		Domains:          strings.Join(meta.Domains, "\n"),
+		Domains:          strings.Join(append(slices.Clone(meta.Domains), meta.PendingDomains...), "\n"),
+		PendingDomains:   s.pendingDomainViews(slug, meta),
 		FunctionsEnabled: tmpl != nil && tmpl.EnablesFunctions,
 		FunctionsByTmpl:  byTmpl,
 		PublicAPIEnabled: meta.EnablesPublicAPI,
@@ -322,6 +326,21 @@ func (s *sitesController) inboxHandler(c *echo.Context) error {
 		ApprovedPhotos: approvedPhotos,
 		PhotoQueueURL:  "/photos/" + slug,
 	})
+}
+
+type pendingDomainView struct {
+	Host        string
+	Record      dnsRecord
+	CNAMEProves bool
+}
+
+func (s *Server) pendingDomainViews(slug string, meta build.SiteMeta) []pendingDomainView {
+	out := make([]pendingDomainView, 0, len(meta.PendingDomains))
+	for _, h := range meta.PendingDomains {
+		host := canonicalHost(h)
+		out = append(out, pendingDomainView{Host: h, Record: s.verifyRecord(slug, meta.OwnerID, host), CNAMEProves: s.cnameProvesFor(host)})
+	}
+	return out
 }
 
 // mailAddresses lists the catch-all address at each of the site's hosts, the

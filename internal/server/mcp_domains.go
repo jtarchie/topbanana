@@ -25,17 +25,19 @@ import (
 func (s *Server) registerGetDomainStatus(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_domain_status",
-		Description: "Diagnose the custom domains on a site the caller owns: the exact DNS records the domain needs, whether it currently resolves to this platform, and the TLS certificate state (issued / pending / failed) with the verbatim issuance error. Read-only — it never triggers issuance. Call this before telling a user to change anything; use check_domain to retry after they fix their DNS.",
+		Description: "Diagnose the custom domains on a site the caller owns: the exact DNS records the domain needs, whether it currently resolves to this platform, and the TLS certificate state (issued / pending / failed) with the verbatim issuance error. Never triggers issuance; its one write is activating a pending domain whose verification record now exists. Call this before telling a user to change anything; use check_domain to retry after they fix their DNS.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getDomainStatusInput) (*mcp.CallToolResult, any, error) {
 		_, err := s.mcpUserAndAuthorize(ctx, in.Slug)
 		if err != nil {
 			return nil, nil, err
 		}
+		s.verifyPending(ctx, in.Slug)
 		hosts, err := s.domainsToInspect(ctx, in.Slug, in.Domain)
 		if err != nil {
 			return nil, nil, err
 		}
 		out := s.domainStatuses(ctx, in.Slug, hosts)
+		s.annotatePending(in.Slug, s.build.ReadMeta(ctx, in.Slug), out)
 		return mcpJSON(map[string]any{
 			"slug":           in.Slug,
 			"site_host":      s.cnameTarget(in.Slug),
@@ -54,31 +56,21 @@ type attachDomainInput struct {
 func (s *Server) registerAttachDomain(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "attach_domain",
-		Description: "Attach a custom hostname to a site the caller owns, so the site is served on it. Returns the exact DNS record the owner must create at their registrar plus the domain's current DNS and certificate state — the owner still has to create that record before the domain works. Idempotent: re-attaching a domain the site already serves just re-reports its status. Refused when the hostname belongs to another site or overlaps the platform's own domain.",
+		Description: "Attach a custom hostname to a site the caller owns, so the site is served on it. Returns the exact DNS record the owner must create at their registrar plus the domain's current DNS and certificate state — the owner still has to create that record before the domain works. Until DNS proves the owner controls the host (the CNAME to site_host, or the returned verification_record TXT), the domain is pending_verification and does not route; get_domain_status re-checks and activates it. Idempotent: re-attaching a domain the site already serves just re-reports its status. Refused when the hostname belongs to another site or overlaps the platform's own domain.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in attachDomainInput) (*mcp.CallToolResult, any, error) {
 		_, err := s.mcpUserAndAuthorize(ctx, in.Slug)
 		if err != nil {
 			return nil, nil, err
 		}
-		host, err := s.claimDomain(in.Domain, in.Slug)
+		host, added, meta, err := s.attachDomain(ctx, in.Slug, in.Domain)
 		if err != nil {
 			return nil, nil, err
 		}
 
-		meta := s.build.ReadMeta(ctx, in.Slug)
-		added := !slices.Contains(meta.Domains, host)
-		if added {
-			meta, err = s.persistDomains(ctx, in.Slug, func(m *build.SiteMeta) {
-				if !slices.Contains(m.Domains, host) {
-					m.Domains = append(m.Domains, host)
-				}
-			})
-			if err != nil {
-				return nil, nil, err
-			}
-		}
-
 		status := s.domainStatusFor(ctx, in.Slug, host, s.resolveTarget(ctx, in.Slug))
+		statuses := []domainStatus{status}
+		s.annotatePending(in.Slug, meta, statuses)
+		status = statuses[0]
 		// Pre-warm only once DNS already points here. The web form fires
 		// issuance for every newly-added domain because a person adding one has
 		// usually set DNS up first; an agent typically attaches before the owner
@@ -88,20 +80,61 @@ func (s *Server) registerAttachDomain(srv *mcp.Server) {
 		// "failed" instead of the truthful "waiting on your DNS".
 		//nolint:contextcheck // deliberately detached: the ACME round-trip must
 		// outlive this tool call, not be cancelled when the client gets its reply.
-		if added && status.DNS.Status == dnsOK {
+		if added && status.Serves && status.DNS.Status == dnsOK {
 			s.preWarmCerts([]string{host})
 		}
 		return mcpJSON(map[string]any{
 			"ok": true, "slug": in.Slug, "domain": host,
-			"attached":       added,
-			"domains":        meta.Domains,
-			"site_host":      s.cnameTarget(in.Slug),
-			"dns":            status.DNS,
-			"cert":           status.Cert,
-			"add_remove_url": s.manageURL(in.Slug),
-			"next":           mcpDomainNext([]domainStatus{status}),
+			"attached":             added,
+			"pending_verification": status.Pending,
+			"verification_record":  status.Verification,
+			"domains":              meta.Domains,
+			"pending_domains":      meta.PendingDomains,
+			"site_host":            s.cnameTarget(in.Slug),
+			"dns":                  status.DNS,
+			"cert":                 status.Cert,
+			"add_remove_url":       s.manageURL(in.Slug),
+			"next":                 mcpDomainNext([]domainStatus{status}),
 		})
 	})
+}
+
+// attachDomain claims raw for slug: routed at once when DNS already proves control, else parked in PendingDomains.
+func (s *Server) attachDomain(ctx context.Context, slug, raw string) (string, bool, build.SiteMeta, error) {
+	host, err := s.claimDomain(raw, slug)
+	if err != nil {
+		return "", false, build.SiteMeta{}, err
+	}
+	meta := s.build.ReadMeta(ctx, slug)
+	if containsHost(meta.Domains, host) || containsHost(meta.PendingDomains, host) {
+		s.verifyPending(ctx, slug)
+		return host, false, s.build.ReadMeta(ctx, slug), nil
+	}
+	if len(meta.Domains)+len(meta.PendingDomains) >= maxDomainsPerSite {
+		return "", false, build.SiteMeta{}, fmt.Errorf("at most %d custom domains per site", maxDomainsPerSite)
+	}
+	// DNS before the lock: a slow resolver must not stall every other site's domain change.
+	proven := s.provesControl(ctx, slug, meta.OwnerID, host)
+	s.domainMu.Lock()
+	defer s.domainMu.Unlock()
+	host, err = s.claimDomain(raw, slug)
+	if err != nil {
+		return "", false, build.SiteMeta{}, err
+	}
+	meta, err = s.persistDomains(ctx, slug, func(m *build.SiteMeta) {
+		switch {
+		case containsHost(m.Domains, host):
+		case proven:
+			m.PendingDomains = withoutHost(m.PendingDomains, host)
+			m.Domains = append(m.Domains, host)
+		case !containsHost(m.PendingDomains, host):
+			m.PendingDomains = append(m.PendingDomains, host)
+		}
+	})
+	if err != nil {
+		return "", false, build.SiteMeta{}, err
+	}
+	return host, true, meta, nil
 }
 
 type detachDomainInput struct {
@@ -126,10 +159,12 @@ func (s *Server) registerDetachDomain(srv *mcp.Server) {
 			return nil, nil, fmt.Errorf("invalid domain: %w", err)
 		}
 		meta := s.build.ReadMeta(ctx, in.Slug)
-		detached := slices.Contains(meta.Domains, host)
+		isHost := func(d string) bool { return canonicalHost(d) == host }
+		detached := slices.ContainsFunc(meta.Domains, isHost) || slices.ContainsFunc(meta.PendingDomains, isHost)
 		if detached {
 			meta, err = s.persistDomains(ctx, in.Slug, func(m *build.SiteMeta) {
-				m.Domains = slices.DeleteFunc(slices.Clone(m.Domains), func(d string) bool { return d == host })
+				m.Domains = slices.DeleteFunc(slices.Clone(m.Domains), isHost)
+				m.PendingDomains = slices.DeleteFunc(slices.Clone(m.PendingDomains), isHost)
 			})
 			if err != nil {
 				return nil, nil, err
@@ -191,11 +226,12 @@ func (s *Server) registerCheckDomain(srv *mcp.Server) {
 		if s.certs == nil {
 			return nil, nil, errNoTLSHere
 		}
+		s.verifyPending(ctx, in.Slug)
 		// Refuse a domain we wouldn't route: autocert's HostPolicy would reject
 		// it anyway, and a targeted error beats a generic ACME failure.
 		if owner, ok := s.registry.lookupCustomDomain(host); !ok || owner != in.Slug {
 			return nil, nil, fmt.Errorf(
-				"%q is not attached to site %q — call attach_domain first (or add it at %s)",
+				"%q is not attached and verified on site %q — call attach_domain, then get_domain_status for the record that verifies it (or add it at %s)",
 				host, in.Slug, s.manageURL(in.Slug))
 		}
 
@@ -263,7 +299,7 @@ func (s *Server) domainsToInspect(ctx context.Context, slug, filter string) ([]s
 		return []string{host}, nil
 	}
 	meta := s.build.ReadMeta(ctx, slug)
-	return meta.Domains, nil
+	return append(slices.Clone(meta.Domains), meta.PendingDomains...), nil
 }
 
 // manageURL is where an owner adds or removes a custom domain — returned with

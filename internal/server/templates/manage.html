@@ -98,6 +98,17 @@
             <textarea name="domains" id="domains" rows="3"
                       class="textarea w-full font-mono text-sm"
                       placeholder="example.com&#10;www.example.com">{{ .Domains }}</textarea>
+            {{ if .PendingDomains }}
+            <div role="status" class="alert alert-warning mt-2 text-sm block">
+              <p class="font-medium">Not verified yet, so not live:</p>
+              <ul class="mt-1 space-y-1">
+                {{ range .PendingDomains }}
+                <li><span class="font-mono">{{ .Host }}</span>: create a <span class="font-mono">TXT</span> record named <code class="font-mono break-all">{{ .Record.Name }}</code> with value <code class="font-mono break-all">{{ .Record.Value }}</code>{{ if .CNAMEProves }}, or the CNAME below{{ end }}.</li>
+                {{ end }}
+              </ul>
+              <p class="mt-1">Then press Save changes again.</p>
+            </div>
+            {{ end }}
             <p class="text-sm text-base-content/70 mt-2">After adding an address here, create this DNS record at your domain provider:</p>
             <div class="mt-2 rounded-lg border border-base-300 bg-base-100 p-3 text-sm">
               <dl class="grid grid-cols-[5rem_1fr] gap-x-3 gap-y-1.5 items-center">
