@@ -263,6 +263,7 @@ func New(d Deps) (*echo.Echo, *Server) {
 	e.Use(hstsMiddleware())
 	e.Use(signNotices())
 	e.Use(s.subdomainMiddleware())
+	e.Use(adminOriginGuard())
 
 	s.mountRoutes(e)
 
