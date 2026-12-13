@@ -8,10 +8,13 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/labstack/echo/v5"
+
+	"github.com/jtarchie/topbanana/auth/blob"
 )
 
 // tokenResponse is the subset of the token endpoint's JSON these tests read.
@@ -422,5 +425,76 @@ func TestRefresh_RevokeRefusesEmptySelectors(t *testing.T) {
 	err = s.st.revokeClientRefresh(ctx, "")
 	if err == nil {
 		t.Fatal("revokeClientRefresh(\"\") returned success")
+	}
+}
+
+// listHook runs fn once, right after the first List of a key prefix ending in
+// "refresh/": the moment a revocation sweep has taken its snapshot.
+type listHook struct {
+	blob.Blobs
+	fn   func()
+	once sync.Once
+}
+
+func (h *listHook) List(ctx context.Context, prefix string) ([]string, error) {
+	keys, err := h.Blobs.List(ctx, prefix)
+	if strings.HasSuffix(prefix, "refresh/") && h.fn != nil {
+		h.once.Do(h.fn)
+	}
+	return keys, err //nolint:wrapcheck
+}
+
+// A rotation landing between a revocation's List and its deletes writes a
+// link the sweep never saw. That link must still be dead.
+func TestRefresh_RevocationSurvivesConcurrentRotation(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		revoke func(s *Server, clientID, family string) error
+	}{
+		{"family", func(s *Server, _, family string) error {
+			return s.st.revokeFamily(context.Background(), family)
+		}},
+		{"client", func(s *Server, clientID, _ string) error {
+			return s.RevokeClient(context.Background(), clientID)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hook := &listHook{Blobs: blob.NewMemory()}
+			s := newOAuthTestServerOn(t, hook)
+			ctx := context.Background()
+			clientID, first := connect(t, s)
+			s.st.sweeps.Wait()
+
+			obj, err := s.st.store.Get(ctx, s.st.refreshKey(first.RefreshToken))
+			if err != nil {
+				t.Fatalf("get: %v", err)
+			}
+			rec := refreshRecord{}
+			err = json.Unmarshal([]byte(obj.Content), &rec)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+
+			// The racing rotation already passed every check before the
+			// revocation began; all that is left of it is the successor write.
+			var raced string
+			hook.fn = func() {
+				raced, err = s.st.issueRefresh(ctx, rec.Email, clientID, rec.Family, "")
+				if err != nil {
+					t.Errorf("issueRefresh: %v", err)
+				}
+			}
+			err = tc.revoke(s, clientID, rec.Family)
+			if err != nil {
+				t.Fatalf("revoke: %v", err)
+			}
+			if raced == "" {
+				t.Fatal("the hook never ran: the revocation took no List snapshot")
+			}
+			_, status := refresh(t, s, clientID, raced)
+			if status == http.StatusOK {
+				t.Fatal("a link rotated during revocation kept refreshing — the revoked chain is still live")
+			}
+		})
 	}
 }

@@ -24,8 +24,13 @@ import (
 // real-session wiring is covered by an integration test in the host app.
 func newOAuthTestServer(t *testing.T) *Server {
 	t.Helper()
+	return newOAuthTestServerOn(t, blob.NewMemory())
+}
+
+func newOAuthTestServerOn(t *testing.T, b blob.Blobs) *Server {
+	t.Helper()
 	s, err := New(Config{
-		Blobs:   blob.NewMemory(),
+		Blobs:   b,
 		BaseURL: "https://app.example",
 		Secret:  "test-oauth-secret",
 		CurrentUser: func(*echo.Context) (string, bool) {

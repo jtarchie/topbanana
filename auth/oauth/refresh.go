@@ -77,6 +77,33 @@ func (st *mcpOAuthState) refreshKey(token string) string {
 	return st.refreshPrefix() + token + ".json"
 }
 
+// Revoked families get a tombstone beside refresh/, not in it: deleteMatching
+// parses everything under refresh/ as a link and would sweep a tombstone away.
+func (st *mcpOAuthState) revokedPrefix() string { return st.prefix + "revoked/" }
+
+func (st *mcpOAuthState) revokedKey(family string) string {
+	return st.revokedPrefix() + family + ".json"
+}
+
+// revokedFamily is the tombstone revokeFamily writes before it sweeps. The
+// sweep deletes what one List saw; a rotation landing after that List writes a
+// link it never sees. The tombstone is what makes such a survivor inert: every
+// redemption checks it, so no link in the family can rotate again.
+type revokedFamily struct {
+	Expires time.Time `json:"expires"`
+}
+
+// familyRevoked reports whether family carries a tombstone. A failed read is
+// an error, not a "no": honouring a revoked chain because the store blinked is
+// the hole this closes.
+func (st *mcpOAuthState) familyRevoked(ctx context.Context, family string) (bool, error) {
+	obj, err := st.store.Get(ctx, st.revokedKey(family))
+	if err != nil {
+		return false, fmt.Errorf("oauth: read refresh family tombstone: %w", err)
+	}
+	return obj.Content != "", nil
+}
+
 // issueRefresh writes token (minting one when empty) in the given family, or
 // starts a new family when family is empty. Create-only: a grace retry writes
 // the same successor again, and overwriting it would un-consume a link the
@@ -132,6 +159,14 @@ func (st *mcpOAuthState) redeemRefresh(ctx context.Context, token, clientID stri
 	err = json.Unmarshal([]byte(obj.Content), &rec)
 	if err != nil {
 		slog.Warn("mcp.oauth.refresh_parse_failed", "err", err)
+		return refreshRecord{}, false, nil
+	}
+
+	revoked, err := st.familyRevoked(ctx, rec.Family)
+	if err != nil {
+		return refreshRecord{}, false, err
+	}
+	if revoked {
 		return refreshRecord{}, false, nil
 	}
 
@@ -212,13 +247,26 @@ func (st *mcpOAuthState) revokeFamily(ctx context.Context, family string) error 
 		// than turn one bad blob into a mass delete.
 		return errors.New("oauth: refusing to revoke an empty refresh family")
 	}
+	// Tombstone first, so a rotation racing the sweep below is refused at its
+	// next redemption. It outlives any link the family can still hold: none
+	// rotates past it, so the newest expires refreshTTL from now at most.
+	body, err := json.Marshal(revokedFamily{Expires: time.Now().Add(refreshTTL + refreshTombstoneGrace)})
+	if err != nil {
+		return fmt.Errorf("oauth: marshal refresh family tombstone: %w", err)
+	}
+	err = st.store.Put(ctx, st.revokedKey(family), string(body))
+	if err != nil {
+		return fmt.Errorf("oauth: write refresh family tombstone: %w", err)
+	}
 	return st.deleteMatching(ctx, func(rec refreshRecord) bool { return rec.Family == family })
 }
 
 // revokeClientRefresh deletes every refresh token issued to a client. Without
 // this, revoking a registration would not actually cut off access: the client
 // keeps a live rotation chain and renews indefinitely, which would make the
-// admin console's "revoked" a lie.
+// admin console's "revoked" a lie. It needs no tombstone: revokeClient deletes
+// the registration first, client ids are never reissued, and grant refuses an
+// unregistered client, so a link rotated past this sweep cannot be redeemed.
 func (st *mcpOAuthState) revokeClientRefresh(ctx context.Context, clientID string) error {
 	if clientID == "" {
 		return errors.New("oauth: refusing to revoke refresh tokens for an empty client_id")
@@ -235,6 +283,32 @@ func (st *mcpOAuthState) sweepRefresh(ctx context.Context) {
 	err := st.deleteMatching(ctx, func(rec refreshRecord) bool { return cutoff.After(rec.Expires) })
 	if err != nil {
 		slog.Warn("mcp.oauth.refresh_sweep_failed", "err", err)
+	}
+	st.sweepRevokedFamilies(ctx)
+}
+
+// sweepRevokedFamilies drops family tombstones whose every link has expired.
+// Unparseable ones stay: dropping a tombstone early revives a chain.
+func (st *mcpOAuthState) sweepRevokedFamilies(ctx context.Context) {
+	keys, err := st.store.List(ctx, st.revokedPrefix())
+	if err != nil {
+		slog.Warn("mcp.oauth.revoked_sweep_failed", "err", err)
+		return
+	}
+	now := time.Now()
+	for _, key := range keys {
+		obj, err := st.store.Get(ctx, key)
+		if err != nil || obj.Content == "" {
+			continue
+		}
+		rec := revokedFamily{}
+		if json.Unmarshal([]byte(obj.Content), &rec) != nil || now.Before(rec.Expires) {
+			continue
+		}
+		err = st.store.Delete(ctx, key)
+		if err != nil {
+			slog.Warn("mcp.oauth.revoked_delete_failed", "key", key, "err", err)
+		}
 	}
 }
 

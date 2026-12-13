@@ -807,6 +807,16 @@ func (s *Server) exchangeRefresh(c *echo.Context) error {
 // looks connected for twelve hours and then needs a human, which is the exact
 // failure this is meant to end.
 func (s *Server) grant(c *echo.Context, email, clientID, family, refresh string) error {
+	// A revoked registration's refresh sweep can miss a link rotated while it
+	// ran; refusing an unregistered client here is what makes that link inert.
+	_, registered, err := s.st.client(c.Request().Context(), clientID)
+	if err != nil {
+		slog.Warn("mcp.oauth.grant_client_lookup_failed", "err", err)
+		return mcpRespJSON(c, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
+	}
+	if !registered {
+		return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
+	}
 	token, err := auth.MintMCPToken(s.cfg.Secret, email, auth.MCPTokenTTL)
 	if err != nil {
 		return mcpRespJSON(c, http.StatusInternalServerError, map[string]string{"error": "server_error"})
