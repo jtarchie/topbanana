@@ -282,8 +282,8 @@ func TestPrivateGating_404IndistinguishableFromUnknown(t *testing.T) {
 	rig := newPrivateRig(t, st, snapSvc)
 
 	for _, accept := range []string{"", "text/html"} {
-		var got []http.Header
-		var bodies []string
+		got := make([]http.Header, 0, 2)
+		bodies := make([]string, 0, 2)
 		for _, host := range []string{slug, "nosuch-" + slug} {
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
 			req.Host = host + ".localhost"

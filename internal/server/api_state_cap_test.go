@@ -17,7 +17,7 @@ func TestAPIState_RefusesWritePastCap(t *testing.T) {
 	slug := "statecap-" + freshSlug(t)
 	snapSvc := snapshot.New(st, 0)
 	cleanupSlug(t, ctx, st, snapSvc, slug)
-	mustWrite(t, ctx, st, slug, "functions/fill.js", `module.exports = function () { kv.put("big", "x".repeat(3 * 1024 * 1024)); return response.text("ok"); };`, "text/javascript")
+	mustWrite(t, ctx, st, slug, "functions/fill.js", `module.exports = function () { var s = "x"; while (s.length < 1000000) { s += s; } kv.put("big:" + kv.incr("n"), s); return response.text("ok"); };`, "text/javascript")
 	mustWrite(t, ctx, st, slug, "functions/small.js", `module.exports = function () { kv.incr("n"); return response.text("ok"); };`, "text/javascript")
 	writeMeta(t, ctx, st, slug, build.SiteMeta{OwnerID: testAdminUser, EnablesFunctions: true})
 	h := buildServerWithSandbox(t, st, snapSvc)
@@ -28,6 +28,10 @@ func TestAPIState_RefusesWritePastCap(t *testing.T) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		return rec.Code
+	}
+	// Two calls of 1 MiB each: one sandbox call stays inside the CPU budget, the pair crosses the 2 MiB cap.
+	if code := get("fill"); code != http.StatusOK {
+		t.Fatalf("first 1 MiB write: got %d want 200", code)
 	}
 	if code := get("fill"); code != http.StatusInsufficientStorage {
 		t.Errorf("oversized write: got %d want 507", code)

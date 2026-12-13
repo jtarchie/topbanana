@@ -21,27 +21,33 @@ func TestRebuildIndexes_UnreadableSidecarFailsClosed(t *testing.T) {
 
 	known, fresh := storetest.FreshSlug(t, "reg"), storetest.FreshSlug(t, "reg")
 	good, _ := json.Marshal(build.SiteMeta{OwnerID: "owner@test", Private: true, Domains: []string{"shop.example.test"}})
-	if err := st.Write(ctx, known, "index.html", "<h1>x</h1>", "text/html", nil); err != nil {
+	err := st.Write(ctx, known, "index.html", "<h1>x</h1>", "text/html", nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Write(ctx, known, build.MetaFile, string(good), "application/json", nil); err != nil {
+	err = st.Write(ctx, known, build.MetaFile, string(good), "application/json", nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := reg.rebuildIndexes(ctx); err != nil {
+	err = reg.rebuildIndexes(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
 
 	// fresh appears after the first sweep, so the registry has nothing to carry forward for it.
-	if err := st.Write(ctx, fresh, "index.html", "<h1>x</h1>", "text/html", nil); err != nil {
+	err = st.Write(ctx, fresh, "index.html", "<h1>x</h1>", "text/html", nil)
+	if err != nil {
 		t.Fatal(err)
 	}
 	const truncated = `{"owner_id": "owner@test", "private": true,`
 	for _, slug := range []string{known, fresh} {
-		if err := st.Write(ctx, slug, build.MetaFile, truncated, "application/json", nil); err != nil {
+		err := st.Write(ctx, slug, build.MetaFile, truncated, "application/json", nil)
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := reg.rebuildIndexes(ctx); err != nil {
+	err = reg.rebuildIndexes(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
 

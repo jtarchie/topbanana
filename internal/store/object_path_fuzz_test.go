@@ -36,7 +36,8 @@ func TestValidateObjectPath_RejectsDotSegments(t *testing.T) {
 		}
 	}
 	for _, p := range []string{".well-known/x", "a/.b", "a.b/c"} {
-		if err := store.ValidateObjectPath(p); err != nil {
+		err := store.ValidateObjectPath(p)
+		if err != nil {
 			t.Errorf("rejected %q: %v", p, err)
 		}
 	}
