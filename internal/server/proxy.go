@@ -171,7 +171,7 @@ const pathMountKey = "path_mount"
 // previewTokenAllows for exactly how far that trust extends.
 const previewTokenOKKey = "preview_token_ok"
 
-// pathMountCSP is applied to every HTML page served off the /s mount. The
+// pathMountCSP is applied to every response served off the /s and /sp mounts (setPathMountHeaders). The
 // `sandbox` directive gives the document an opaque origin: its scripts still
 // run (the canvas selection script needs to), but they get no cookies, no
 // credentialed fetch against the admin origin, and no access to the framing
@@ -196,9 +196,6 @@ const pathMountCSP = "sandbox allow-scripts allow-forms; frame-ancestors 'self'"
 // 404.html.
 func (s *Server) serveHTMLPage(c *echo.Context, slug, candidate, content string, status int) error {
 	mount, _ := c.Get(pathMountKey).(string)
-	if mount != "" {
-		c.Response().Header().Set("Content-Security-Policy", pathMountCSP)
-	}
 	if mount != "" && c.QueryParam("tb_edit") == "1" && s.canEdit(c, slug) {
 		// Canvas edit mode: stamp every element with its address and inject
 		// the selection script instead of the viewer toolbar. Served
