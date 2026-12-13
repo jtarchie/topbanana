@@ -43,12 +43,14 @@ func (s *Server) dispatchPhotoWall(c *echo.Context, slug, reqPath string) (bool,
 	if reqPath != "/_photos" && reqPath != "/_photos/approved" && reqPath != "/_photos/qr" {
 		return false, nil
 	}
+	// Captured before the enabled check, so a delete after it is seen at write time.
+	epoch := s.build.Epoch(slug)
 	if !s.photoWallEnabled(c.Request().Context(), slug) {
 		return true, notFound()
 	}
 	switch {
 	case reqPath == "/_photos" && c.Request().Method == http.MethodPost:
-		return true, s.photoUploadHandler(c, slug)
+		return true, s.photoUploadHandler(c, slug, epoch)
 	case reqPath == "/_photos/approved" && c.Request().Method == http.MethodGet:
 		return true, s.approvedListHandler(c, slug)
 	case reqPath == "/_photos/qr" && c.Request().Method == http.MethodGet:
@@ -78,7 +80,7 @@ func (s *Server) photoQRHandler(c *echo.Context) error {
 // allowlists the image type, enforces the outstanding-pending cap, then writes
 // the bytes to the reserved _pending/ prefix and records a pending metadata
 // row. Every photo lands pending — nothing is shown until the owner approves.
-func (s *Server) photoUploadHandler(c *echo.Context, slug string) error {
+func (s *Server) photoUploadHandler(c *echo.Context, slug string, epoch uint64) error {
 	ctx := c.Request().Context()
 
 	if !s.photoLimiter.Allow(slug + "|" + c.RealIP()) {
@@ -115,6 +117,10 @@ func (s *Server) photoUploadHandler(c *echo.Context, slug string) error {
 		snap.Data[photowall.SeqKey] = seq
 		snap.Data[photowall.MetaKey(id)] = photo.ToMeta()
 
+		// The body is client-paced; a site deleted meanwhile may already be someone else's.
+		if !s.build.Live(slug, epoch) {
+			return notFound()
+		}
 		err = s.state.Save(ctx, slug, snap)
 		if err == nil {
 			werr := s.store.Write(ctx, slug, photowall.PendingPath(id, ext), string(body), contentType, nil)

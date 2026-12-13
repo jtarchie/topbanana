@@ -3,11 +3,30 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"strings"
 	"testing"
 
 	"github.com/jtarchie/topbanana/internal/build"
+	"github.com/jtarchie/topbanana/internal/server"
 )
+
+type cnameResolver map[string]string
+
+func (r cnameResolver) LookupHost(_ context.Context, host string) ([]string, error) {
+	return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+}
+
+func (r cnameResolver) LookupCNAME(_ context.Context, host string) (string, error) {
+	if c, ok := r[host]; ok {
+		return c + ".", nil
+	}
+	return host + ".", nil
+}
+
+func (r cnameResolver) LookupTXT(_ context.Context, host string) ([]string, error) {
+	return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+}
 
 // Attaching a domain is the one MCP write that changes what the platform will
 // answer for on the public internet, so the round trip has to prove three
@@ -25,7 +44,9 @@ func TestMCP_AttachDetachDomain_RoundTrip(t *testing.T) {
 	other := freshSlug(t)
 	writeMeta(t, ctx, st, other, build.SiteMeta{OwnerID: "someone@example.com", Domains: []string{"taken.example"}})
 
-	srv, authBlobs, _ := buildMCPTestServer(t, st, slug, owner)
+	// The owner's DNS already CNAMEs the host to the site, which is what lets the attach route at once.
+	cnames := map[string]string{"www.knowhere.example": slug + ".localhost"}
+	srv, authBlobs, _ := buildMCPTestServer(t, st, slug, owner, func(d *server.Deps) { d.Resolver = cnameResolver(cnames) })
 	seedUser(t, authBlobs, owner)
 	session := connectMCP(t, srv, owner)
 
@@ -104,5 +125,28 @@ func TestMCP_AttachDomain_NonOwnerGetsNotFound(t *testing.T) {
 	}
 	if !strings.Contains(strings.ToLower(toolText(res)), "not found") {
 		t.Errorf("error = %q; want an indistinguishable not-found", toolText(res))
+	}
+}
+
+// Without DNS proof an attach is parked as pending, and detach clears it.
+func TestMCP_AttachDomain_UnprovenIsPending(t *testing.T) {
+	st := minioStore(t)
+	ctx := context.Background()
+	slug := freshSlug(t)
+	const owner = "owner@example.com"
+	srv, authBlobs, _ := buildMCPTestServer(t, st, slug, owner, func(d *server.Deps) { d.Resolver = cnameResolver{} })
+	seedUser(t, authBlobs, owner)
+	session := connectMCP(t, srv, owner)
+
+	out := mustCallTool(t, session, "attach_domain", map[string]any{"slug": slug, "domain": "unproven.example"})
+	if out["pending_verification"] != true || out["verification_record"] == nil {
+		t.Errorf("unproven attach = %v; want pending with a verification record", out)
+	}
+	if meta := readSiteMeta(t, ctx, st, slug); len(meta.Domains) != 0 || len(meta.PendingDomains) != 1 {
+		t.Fatalf("unproven attach persisted domains=%v pending=%v; want pending only", meta.Domains, meta.PendingDomains)
+	}
+	mustCallTool(t, session, "detach_domain", map[string]any{"slug": slug, "domain": "unproven.example"})
+	if meta := readSiteMeta(t, ctx, st, slug); len(meta.PendingDomains) != 0 {
+		t.Errorf("detach left pending %v", meta.PendingDomains)
 	}
 }

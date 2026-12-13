@@ -13,11 +13,8 @@ import (
 	"github.com/jtarchie/topbanana/auth"
 )
 
-// maxOverrideBodyBytes caps how much of an urlencoded body the `_method` probe
-// reads before restoring it. Mirrors net/http's own ParseForm limit (10 MiB)
-// so behavior matches what r.PostFormValue would previously have allowed; the
-// /api/* path enforces its own (smaller) maxAPIBodyBytes cap downstream.
-const maxOverrideBodyBytes = 10 << 20
+// maxOverrideBodyBytes bounds the pre-auth `_method` probe: every override form in templates/ is a few fields (rename, delete, quotas, undo), and anything bigger is never read here.
+const maxOverrideBodyBytes = 64 << 10
 
 // methodOverrideMiddleware lets an HTML form — which can only emit GET or POST —
 // drive a PATCH/PUT/DELETE route by carrying the intended verb in a `_method`
@@ -41,7 +38,9 @@ func methodOverrideMiddleware() echo.MiddlewareFunc {
 				// raw body itself — still sees a full request.form for native
 				// <form method=post> submissions. PostFormValue alone would drain
 				// r.Body to EOF and silently empty request.form.
-				if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+				// Unknown or oversized length: skip the probe rather than read (or truncate) a body before routing and auth.
+				if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") &&
+					r.ContentLength >= 0 && r.ContentLength <= maxOverrideBodyBytes {
 					formMethod := parseFormPreservingBody(r)
 					if override == "" {
 						override = formMethod
@@ -105,6 +104,10 @@ func (s *Server) subdomainMiddleware() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			host := stripPort(c.Request().Host)
+			// Handlers downstream read the raw Host; refusing the dotted spelling keeps them from ever seeing it.
+			if strings.HasSuffix(host, ".") {
+				return notFound()
+			}
 
 			if host == s.domain || fallThroughHosts[host] {
 				return next(c)
@@ -116,10 +119,13 @@ func (s *Server) subdomainMiddleware() echo.MiddlewareFunc {
 				// correspond to a real app. Stops scanner traffic from
 				// generating per-request log noise and from waking up the S3
 				// lookup path.
-				if strings.Contains(slug, ".") || validateSlug(slug) != nil || !s.registry.slugExists(slug) {
-					return notFound()
-				}
-				return gz(func(c *echo.Context) error { return s.dispatchSite(c, slug) })(c)
+				// Inside gz like a known slug: the wrapper adds Vary, and a private site's 404 (from dispatchSite) must not differ from this one.
+				return gz(func(c *echo.Context) error {
+					if strings.Contains(slug, ".") || validateSlug(slug) != nil || !s.registry.slugExists(slug) {
+						return notFound()
+					}
+					return s.dispatchSite(c, slug)
+				})(c)
 			}
 
 			if slug, ok := s.registry.lookupCustomDomain(host); ok {
@@ -179,7 +185,7 @@ func (s *Server) pathRouteHandler(c *echo.Context) error {
 func (s *Server) tokenPreviewHandler(c *echo.Context) error {
 	slug := c.Param("slug")
 	token := c.Param("token")
-	if validateSlug(slug) != nil || !s.registry.slugExists(slug) || !validPreviewToken(slug, token) {
+	if validateSlug(slug) != nil || !s.registry.slugExists(slug) || !s.validPreviewToken(c.Request().Context(), slug, token) {
 		return notFound()
 	}
 
@@ -209,6 +215,7 @@ func (s *Server) dispatchSite(c *echo.Context, slug string) error {
 	// nothing the visitor couldn't already see.
 	c.Set(siteSlugKey, slug)
 	s.setIsolationHeaders(c, slug)
+	setPathMountHeaders(c)
 	// Event-photo-wall reserved endpoints (POST /_photos, GET /_photos/approved).
 	// Claimed only when the path shape matches, so non-photo-wall sites don't
 	// pay a metadata read on every request.
@@ -226,7 +233,7 @@ func (s *Server) dispatchSite(c *echo.Context, slug string) error {
 // Set here rather than in serveHTMLPage because the pair has to ride on more
 // than the document: a worker script is only loadable by an isolated page when
 // its own response carries COEP, and a function that returns a page should be
-// isolated like a stored one (its own headers still win, they are set later).
+// isolated like a stored one (functions cannot override these: see allowedFunctionHeaders).
 //
 // The /s and /sp mounts are skipped: their HTML is CSP-sandboxed to an opaque
 // origin, which can never be isolated, so the headers would only block the
@@ -238,6 +245,16 @@ func (s *Server) setIsolationHeaders(c *echo.Context, slug string) {
 	h := c.Response().Header()
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
 	h.Set("Cross-Origin-Embedder-Policy", "require-corp")
+}
+
+// setPathMountHeaders sandboxes every /s and /sp response, not just stored HTML: an SVG, an XHTML file or a function's HTML is a document too, and on this mount it shares the admin origin. Set after the private gate, so a private site's 404 matches an unknown slug's. Functions cannot override it (see allowedFunctionHeaders).
+func setPathMountHeaders(c *echo.Context) {
+	if c.Get(pathMountKey) == nil {
+		return
+	}
+	h := c.Response().Header()
+	h.Set("Content-Security-Policy", pathMountCSP)
+	h.Set("X-Content-Type-Options", "nosniff")
 }
 
 // previewTokenAllows reports whether a validated preview token satisfies the
@@ -312,6 +329,9 @@ func hstsMiddleware() echo.MiddlewareFunc {
 // issuance attempt and burn the 50/week per-registered-domain rate limit.
 func (s *Server) HostAllowed(host string) bool {
 	host = strings.ToLower(stripPort(host))
+	if strings.HasSuffix(host, ".") {
+		return false
+	}
 	if host == s.domain || fallThroughHosts[host] {
 		return true
 	}

@@ -68,7 +68,11 @@ func storeMetadata(m map[string]string) map[string]string {
 // putConditional mirrors s3Backend's If-Match / If-None-Match semantics under
 // the same lock that guards put, so the claim is atomic here too — the
 // concurrency tests rely on this backend behaving like S3, not merely passing.
-func (b *memoryBackend) putConditional(_ context.Context, key string, body []byte, contentType string, metadata map[string]string, expectedETag string) (string, error) {
+func (b *memoryBackend) putConditional(ctx context.Context, key string, body []byte, contentType string, metadata map[string]string, expectedETag string) (string, error) {
+	err := ctx.Err()
+	if err != nil {
+		return "", err //nolint:wrapcheck // same bare ctx error the S3 SDK surfaces
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	cur, exists := b.objects[key]
@@ -97,7 +101,12 @@ func (b *memoryBackend) putConditional(_ context.Context, key string, body []byt
 	return etag, nil
 }
 
-func (b *memoryBackend) put(_ context.Context, key string, body []byte, contentType string, metadata map[string]string) (string, error) {
+func (b *memoryBackend) put(ctx context.Context, key string, body []byte, contentType string, metadata map[string]string) (string, error) {
+	// S3 refuses a write on a cancelled ctx; tests of cancel-on-delete need this backend to as well.
+	err := ctx.Err()
+	if err != nil {
+		return "", err //nolint:wrapcheck // same bare ctx error the S3 SDK surfaces
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	etag := b.tagLocked()

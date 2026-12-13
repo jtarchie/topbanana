@@ -11,8 +11,10 @@ import (
 // a transitive dependency on internal/build; main.go binds a real
 // *build.Service to it at startup.
 type MetaAdapter interface {
-	ReadOwnerID(ctx context.Context, slug string) (current string, exists bool)
-	SetOwnerID(ctx context.Context, slug, ownerID string) error
+	// ReadOwnerID is a cheap pre-filter; "" covers both unowned and unreadable, which AssignOwnerIfUnset tells apart.
+	ReadOwnerID(ctx context.Context, slug string) string
+	// AssignOwnerIfUnset must be a compare-and-set that never writes over a sidecar it could not read.
+	AssignOwnerIfUnset(ctx context.Context, slug, ownerID string) (assigned bool, err error)
 }
 
 // AppLister returns the list of slugs that should be considered for
@@ -34,18 +36,24 @@ func (a *Auth) MigrateOwnership(ctx context.Context, lister AppLister, meta Meta
 	owner := a.cfg.SuperAdminEmail
 	assigned := 0
 	skipped := 0
+	failed := 0
 	for _, slug := range apps {
-		current, exists := meta.ReadOwnerID(ctx, slug)
-		if exists && current != "" {
+		if meta.ReadOwnerID(ctx, slug) != "" {
 			skipped++
 			continue
 		}
-		err = meta.SetOwnerID(ctx, slug, owner)
-		if err != nil {
-			return fmt.Errorf("auth.migrate: set owner for %s: %w", slug, err)
+		ok, setErr := meta.AssignOwnerIfUnset(ctx, slug, owner)
+		switch {
+		case setErr != nil:
+			// One unreadable sidecar must neither abort boot nor be rewritten blank; it is retried next boot.
+			slog.Warn("auth.migrate.app_ownership_skipped", "slug", slug, "err", setErr)
+			failed++
+		case ok:
+			assigned++
+		default:
+			skipped++
 		}
-		assigned++
 	}
-	slog.Info("auth.migrate.app_ownership", "assigned", assigned, "skipped", skipped, "owner", owner)
+	slog.Info("auth.migrate.app_ownership", "assigned", assigned, "skipped", skipped, "failed", failed, "owner", owner)
 	return nil
 }

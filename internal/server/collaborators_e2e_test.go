@@ -343,3 +343,41 @@ func TestCollaborator_ReassignOnUserDeleteDropsDuplicate(t *testing.T) {
 		t.Errorf("new owner still listed as a collaborator: %v", meta.Collaborators)
 	}
 }
+
+// Audit (high): a collaborator restoring a snapshot from before a transfer put back the old owner and collaborator list.
+func TestCollaborator_RestoreKeepsCurrentAccess(t *testing.T) {
+	const alice, bob, carol = "restore-alice@test", "restore-bob@test", "restore-carol@test"
+	slug := "collab-restore-" + freshSlug(t)
+	st := minioStore(t)
+	ctx := context.Background()
+	snapSvc := snapshot.New(st, 0)
+	cleanupSlug(t, ctx, st, snapSvc, slug)
+	mustWrite(t, ctx, st, slug, "index.html", "<h1>old</h1>", "text/html")
+	writeMeta(t, ctx, st, slug, build.SiteMeta{Template: "blank", OwnerID: bob, Collaborators: []string{carol}, Domains: []string{"old.example.test"}, Title: "Old"})
+	snap, err := snapSvc.Create(ctx, slug, snapshot.ReasonSettings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// bob transferred the site to alice, who kept carol on.
+	writeMeta(t, ctx, st, slug, build.SiteMeta{Template: "blank", OwnerID: alice, Collaborators: []string{carol}, Title: "New"})
+
+	rig := newPrivateRig(t, st, snapSvc)
+	httpSrv := httptest.NewServer(rig.handler)
+	t.Cleanup(httpSrv.Close)
+
+	resp := postForm(t, httpSrv.URL, "/history/"+slug, rig.session(t, carol, auth.RoleAdmin), url.Values{"_method": {"PUT"}, "key": {snap.Key}})
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("collaborator restore: got %d want 303", resp.StatusCode)
+	}
+	meta := readMetaDirect(t, rig, slug)
+	if meta.OwnerID != alice || len(meta.Collaborators) != 1 || meta.Collaborators[0] != carol || len(meta.Domains) != 0 {
+		t.Errorf("restore rewrote access metadata: %+v", meta)
+	}
+	if meta.Title != "Old" {
+		t.Errorf("restore should still roll back content settings, title = %q", meta.Title)
+	}
+	if status, _ := authedGetStatus(t, httpSrv.URL, "/manage/"+slug, rig.session(t, bob, auth.RoleAdmin)); status != http.StatusNotFound {
+		t.Errorf("old owner after restore: got %d want 404", status)
+	}
+}

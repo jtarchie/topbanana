@@ -44,8 +44,8 @@ Claude Code discovers the OAuth authorization server from
 `/.well-known/oauth-protected-resource`, registers itself, and opens a browser
 to `/oauth/authorize`. Authentication reuses your existing **passkey login**:
 
-- If you're already signed in to Top Banana in that browser, a bearer token is
-  issued immediately.
+- If you're already signed in to Top Banana in that browser, a consent page
+  names the connecting tool; clicking **Allow** issues the bearer token.
 - If not, you're bounced to `/login`; sign in, then re-run the connect so your
   session cookie satisfies the authorize step.
 
@@ -175,7 +175,7 @@ Pull-on-demand context, so the connecting agent doesn't arrive cold:
 | `GET /.well-known/oauth-protected-resource/mcp` | Resource metadata (RFC 9728), at the path the 401 challenge names. Also answered at the bare `/.well-known/oauth-protected-resource`. |
 | `GET /.well-known/oauth-authorization-server` | Authorization-server metadata. |
 | `POST /oauth/register` | Dynamic client registration (RFC 7591, minimal). |
-| `GET /oauth/authorize` | Authorization-code endpoint (PKCE S256; reuses passkey session). |
+| `GET /oauth/authorize` | Consent page (PKCE S256; reuses passkey session). `POST` approves it and issues the code. |
 | `POST /oauth/token` | Token endpoint; exchanges code + PKCE verifier for a bearer JWT. |
 
 > Registered clients and pending authorization codes are held in memory

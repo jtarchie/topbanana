@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/labstack/echo/v5"
@@ -104,10 +105,15 @@ type Deps struct {
 	Mail *mail.Store
 	// MailHostname is the MX host custom domains must point at; domain status checks against it.
 	MailHostname string
+	// Resolver answers custom-domain DNS checks; nil is net.DefaultResolver (tests inject a fake).
+	Resolver DomainResolver
 }
 
 // Server is the wired-up state shared across handlers.
 type Server struct {
+	// createMu spans quota check and claim, which both read in-memory state a concurrent creator changes.
+	createMu sync.Mutex
+
 	store      *store.Store
 	build      *build.Service
 	events     *events.Tracker
@@ -135,6 +141,11 @@ type Server struct {
 	// the domain-status tools reach it without threading it through every
 	// signature. nil when the deployment doesn't terminate TLS.
 	certs CertProber
+	// resolver: read through s.dns(), which falls back to net.DefaultResolver for hand-built Servers.
+	resolver DomainResolver
+	// domainMu spans claim check, sidecar write and index rebuild: the check reads the index, so two claims interleaving both pass it.
+	// ponytail: process-local; fly.toml runs one machine. Multi-instance needs a conditional-create reservation object per host.
+	domainMu sync.Mutex
 
 	// mcpSecret signs MCP bearer tokens; empty leaves the MCP + OAuth routes
 	// unmounted. mcpOAuth is the auth/oauth authorization server, created in
@@ -227,8 +238,9 @@ func New(d Deps) (*echo.Echo, *Server) {
 		tpl:           tpl,
 		systemInfo:    d.SystemInfo,
 		htmlMinifier:  newHTMLMinifier(),
-		registry:      newSiteRegistry(d.Store, d.Build),
+		registry:      newSiteRegistry(d.Store, d.Build, d.Domain),
 		certs:         d.Certs,
+		resolver:      d.Resolver,
 		mcpSecret:     d.MCPSecret,
 		blobs:         d.Blobs,
 		linkChecker:   d.LinkChecker,
@@ -263,6 +275,7 @@ func New(d Deps) (*echo.Echo, *Server) {
 	e.Use(hstsMiddleware())
 	e.Use(signNotices())
 	e.Use(s.subdomainMiddleware())
+	e.Use(adminOriginGuard())
 
 	s.mountRoutes(e)
 
@@ -370,7 +383,10 @@ func (s *Server) effectiveTiersFor(user *auth.User) model.TierMap {
 // inline status strip and open the /events/:slug SSE stream. SSE subscribers
 // learn about the build through the events tracker.
 func (s *Server) startBuild(c *echo.Context, p build.Params) error {
-	s.build.Start(p)
+	err := s.build.Start(p)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusConflict, err.Error())
+	}
 	return c.Redirect(http.StatusSeeOther, "/workspace/"+p.Slug+"?building=1") //nolint:wrapcheck
 }
 
@@ -780,42 +796,24 @@ func (s *sitesController) buildHandler(c *echo.Context) error {
 		return err
 	}
 
-	requested := strings.TrimSpace(c.FormValue("slug"))
-	slug, err := s.resolveSlug(c.Request().Context(), requested)
-	if err != nil {
-		return err
-	}
-
 	tmpl := templates.Get(c.FormValue("template"))
 	user := userFromContext(c)
 	owner := ""
 	if user != nil {
 		owner = user.Email
 	}
-
-	// Quota gates + per-user tier resolution. CheckMaxApps gates the apps
-	// cap (super admins bypass). effectiveTiersFor returns the user's
-	// AllowedModels merged over the operator defaults so build.Service
-	// dispatches each tier against the matching Runner.
-	if s.auth != nil {
-		quotaErr := quotas.CheckMaxApps(user, s.registry.countAppsFor(owner), s.quotaDefaults)
-		if quotaErr != nil {
-			return echo.NewHTTPError(http.StatusForbidden, quotaErr.Error())
-		}
-	}
-	tiers := s.effectiveTiersFor(user)
-
 	// templates.Get falls back to byID[defaultID]; init() panics if that's
 	// missing, so tmpl is non-nil at runtime.
-	slog.Info("build.start", "slug", slug, "template", tmpl.ID, "attachments", len(attachments), "owner", owner, "tiers", tiers) //nolint:nilaway // see comment.
-	// Register the slug + its owner before the build kicks off so the very
-	// first TLS handshake to <slug>.<domain> (the progress page about to
-	// load) passes HostAllowed, and so /events + /status see ownership
-	// without waiting for the next ListApps rebuild.
-	s.registry.markSlug(slug)
-	if owner != "" {
-		s.registry.setOwner(slug, owner)
+	slug, err := s.claimSlug(c.Request().Context(), strings.TrimSpace(c.FormValue("slug")), user, tmpl.ID) //nolint:nilaway // see comment.
+	if err != nil {
+		return err
 	}
+	// effectiveTiersFor returns the user's AllowedModels merged over the
+	// operator defaults so build.Service dispatches each tier against the
+	// matching Runner.
+	tiers := s.effectiveTiersFor(user)
+
+	slog.Info("build.start", "slug", slug, "template", tmpl.ID, "attachments", len(attachments), "owner", owner, "tiers", tiers)
 	return s.startBuild(c, build.Params{
 		Slug:         slug,
 		Prompt:       prompt,
@@ -826,6 +824,43 @@ func (s *sitesController) buildHandler(c *echo.Context) error {
 		OwnerID:      owner,
 		Tiers:        tiers,
 	})
+}
+
+// claimSlug is the one slug minter: check-then-claim under createMu plus a create-only sidecar, so neither a same-slug race nor a quota burst gets two winners.
+func (s *Server) claimSlug(ctx context.Context, requested string, user *auth.User, templateID string) (string, error) {
+	s.createMu.Lock()
+	defer s.createMu.Unlock()
+	owner := ""
+	if user != nil {
+		owner = user.Email
+	}
+	slug, err := s.resolveSlug(ctx, requested)
+	if err != nil {
+		return "", err
+	}
+	if s.auth != nil {
+		quotaErr := quotas.CheckMaxApps(user, s.registry.countAppsFor(owner), s.quotaDefaults)
+		if quotaErr != nil {
+			if errors.Is(quotaErr, quotas.ErrMaxAppsReached) {
+				return "", echo.NewHTTPError(http.StatusForbidden, quotaErr.Error())
+			}
+			return "", httpErr(http.StatusInternalServerError, "check quota", quotaErr)
+		}
+	}
+	err = s.build.CreateMeta(ctx, slug, build.SiteMeta{Template: templateID, Created: time.Now().UTC(), OwnerID: owner})
+	if errors.Is(err, store.ErrPrecondition) {
+		return "", echo.NewHTTPError(http.StatusConflict, fmt.Sprintf("slug %q is already taken", slug))
+	}
+	if err != nil {
+		return "", httpErr(http.StatusInternalServerError, "claim slug", err)
+	}
+	s.build.Revive(slug)
+	// Registered before return so the caller's next request authorizes and the first TLS handshake passes HostAllowed.
+	s.registry.markSlug(slug)
+	if owner != "" {
+		s.registry.setOwner(slug, owner)
+	}
+	return slug, nil
 }
 
 // resolveSlug returns either a validated user-provided slug or a freshly
@@ -1069,6 +1104,21 @@ func (s *sitesController) settingsSubmitHandler(c *echo.Context) error {
 	if derr != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, derr.Error())
 	}
+	// Proof is checked before the lock (DNS is slow) and only for hosts not already routed; saving again re-checks pending ones.
+	cur := s.build.ReadMeta(ctx, slug)
+	proven := map[string]bool{}
+	for _, h := range domains {
+		if !containsHost(cur.Domains, h) && s.provesControl(ctx, slug, cur.OwnerID, h) {
+			proven[h] = true
+		}
+	}
+
+	s.domainMu.Lock()
+	defer s.domainMu.Unlock()
+	domains, derr = s.parseDomains(c.FormValue("domains"), slug)
+	if derr != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, derr.Error())
+	}
 
 	s.snapshotBefore(ctx, slug, snapshot.ReasonSettings)
 
@@ -1080,8 +1130,17 @@ func (s *sitesController) settingsSubmitHandler(c *echo.Context) error {
 	// survives the retry.
 	var added []string
 	_, err = s.build.UpdateMeta(ctx, slug, func(m *build.SiteMeta) {
-		added = newlyAddedDomains(m.Domains, domains)
-		m.Domains = domains
+		var routed, pending []string
+		for _, h := range domains {
+			if containsHost(m.Domains, h) || proven[h] {
+				routed = append(routed, h)
+			} else {
+				pending = append(pending, h)
+			}
+		}
+		added = newlyAddedDomains(m.Domains, routed)
+		m.Domains = routed
+		m.PendingDomains = pending
 		// Only honour the override when the template doesn't already enable
 		// functions. Templates that do (contact-form, guestbook, tiny-shop) keep
 		// functions on regardless of the per-site bit, so the form's checked-state
@@ -1098,6 +1157,6 @@ func (s *sitesController) settingsSubmitHandler(c *echo.Context) error {
 	}
 	s.registry.rebuildIndexesLogging(ctx)
 	s.preWarmCerts(added)
-	slog.Info("settings.save", "slug", slug, "user", callerEmail(c), "domains", len(domains), "private", c.FormValue("private") == "on")
+	slog.Info("settings.save", "slug", slug, "user", callerEmail(c), "domains", len(domains), "proven", len(proven), "private", c.FormValue("private") == "on")
 	return c.Redirect(http.StatusSeeOther, "/manage/"+slug) //nolint:wrapcheck
 }

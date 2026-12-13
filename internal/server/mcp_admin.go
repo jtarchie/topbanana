@@ -330,7 +330,7 @@ func (s *Server) registerRevokeInvite(srv *mcp.Server) {
 		case err != nil && !errors.Is(err, auth.ErrInviteExpired):
 			return nil, nil, fmt.Errorf("look up invite: %w", err)
 		}
-		err = s.auth.Invites.Revoke(ctx, token)
+		err = s.auth.RevokeInvite(ctx, token)
 		if err != nil {
 			return nil, nil, fmt.Errorf("revoke invite: %w", err)
 		}

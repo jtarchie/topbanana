@@ -89,6 +89,11 @@ type Service struct {
 	daisyErr    error
 
 	linkChecker LinkChecker
+
+	lifeMu sync.Mutex
+	runs   map[string]*siteRun
+	epochs map[string]uint64
+	tombs  map[string]bool
 }
 
 // LLMFactory resolves a model identifier (typically "provider/name") to an
@@ -357,21 +362,24 @@ func (svc *Service) newRecorder(p Params, authorID string) *editrec.Recorder {
 //
 // The goroutine walks the build lifecycle step-by-step; splitting it into
 // helpers fragments the failure-handling paths without making the flow clearer.
-// ponytail: no per-slug in-flight guard — two concurrent Start calls for the
-// same slug interleave agent writes into one S3 prefix. Single-owner sites made
-// that theoretical; collaborators make it reachable. Upgrade path: a per-slug
-// mutex (or a CAS on the events Status) that rejects the second start with
-// "someone is already editing this site".
-func (svc *Service) Start(p Params) {
+// Returns ErrBusy when another run already owns the slug.
+func (svc *Service) Start(p Params) error {
+	runCtx, epoch, release, err := svc.claimRun(p.Slug)
+	if err != nil {
+		return err
+	}
 	svc.events.Start(p.Slug)
 
 	go func() {
+		defer release()
+		// A retired run reports nothing: its slug may already belong to someone else.
+		retired := func() bool { return !svc.Live(p.Slug, epoch) }
 		// Tag the goroutine's root ctx with the per-run LogKey so the
 		// OpenRouter http.Transport (see internal/model/openrouter_cache.go)
 		// stamps x-session-id on every LLM call in this build/edit. Sticky
 		// routing keeps consecutive turns on the same provider endpoint and
 		// the prompt cache warm. Empty LogKey leaves ctx unchanged.
-		ctx := model.WithSessionID(context.Background(), p.LogKey)
+		ctx := model.WithSessionID(runCtx, p.LogKey)
 		// Resolve one Runner per relevant tier up-front. Each phase of the
 		// build lifecycle uses the matching tier:
 		//   - Author for the initial agent turn (creative generation).
@@ -411,6 +419,10 @@ func (svc *Service) Start(p Params) {
 		// desyncs mid-run and silently reverts unrelated edits in between.
 		rec.SetSnapshotKey(svc.preRunSnapshot(ctx, p))
 		err = svc.buildAndLint(ctx, authorRunner, editorRunner, p.Slug, p.Prompt, p.Template, p.Attachments, p.Seeds, !p.SeedSkeleton, rec)
+		if retired() {
+			slog.Info(p.LogKey+".retired", "slug", p.Slug)
+			return
+		}
 		// Persist the transcript before emitting the terminal SSE event.
 		// Consumers (the progress strip, /system, /debug) treat "completed"
 		// /"failed" as "you can read everything related to this run now."
@@ -437,6 +449,11 @@ func (svc *Service) Start(p Params) {
 		// refreshDescription: a failure (no CLI, compile error) logs and moves
 		// on. Runs for edits too — Start is the shared entry point.
 		svc.OptimizeCSS(ctx, p.Slug)
+		// UpdateMeta on a swept slug would create an ownerless sidecar.
+		if retired() {
+			slog.Info(p.LogKey+".retired", "slug", p.Slug)
+			return
+		}
 		svc.refreshDescription(ctx, utilityRunner, p.Slug, p.Prompt)
 		slog.Info(p.LogKey+".done", "slug", p.Slug)
 		if rec != nil {
@@ -448,6 +465,7 @@ func (svc *Service) Start(p Params) {
 		svc.emitResult(p, rec)
 		svc.events.Complete(p.Slug)
 	}()
+	return nil
 }
 
 // emitResult publishes the run's verdict — the files it changed and the

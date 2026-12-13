@@ -252,3 +252,19 @@ func TestSetupNotes_Trimmed(t *testing.T) {
 		}
 	}
 }
+
+// Audit (medium): tiny-shop shipped functions/orders.js, which returned every customer's name and email to any anonymous GET of /api/orders. Every site function is public, so no skeleton may list order rows.
+func TestTinyShop_NoPublicOrderListing(t *testing.T) {
+	t.Parallel()
+	for path, body := range Get("tiny-shop").Skeleton {
+		if strings.HasPrefix(path, "functions/") && strings.Contains(body, `kv.list("order:")`) {
+			t.Errorf("%s lists order rows to anonymous callers", path)
+		}
+		if strings.Contains(body, "/api/orders") {
+			t.Errorf("%s still references /api/orders", path)
+		}
+	}
+	if strings.Contains(Get("tiny-shop").PromptAddendum, "basic-auth") {
+		t.Error("prompt still points at a site basic-auth feature that does not exist")
+	}
+}

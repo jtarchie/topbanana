@@ -50,21 +50,27 @@ func (s *sitesController) historyRestoreHandler(c *echo.Context) error {
 	return c.Redirect(http.StatusSeeOther, "/workspace/"+slug+"?flash=restored") //nolint:wrapcheck
 }
 
-// restoreSnapshot rolls site content back but keeps super-admin-only grants as they are now: an archived sidecar must not let an owner or collaborator re-open mail a super admin shut off.
+// restoreSnapshot rolls site content back but keeps who may reach the site as it is now: the route admits collaborators, and an archived sidecar would otherwise hand back a previous owner, collaborator list, domain claim (never re-checked by claimDomain) or privacy, or a mail grant a super admin shut off.
 func (s *Server) restoreSnapshot(ctx context.Context, slug, key string, superAdmin bool) error {
-	// A failed read answers a zero SiteMeta, so a lost read keeps mail off: the safe direction.
-	mailWas := s.build.ReadMeta(ctx, slug).MailEnabled
-	err := s.snapshot.Restore(ctx, slug, key)
+	// Strict read: a failed read must abort, not "preserve" an empty owner and orphan the site.
+	cur, err := s.build.ReadMetaStrict(ctx, slug)
+	if err != nil {
+		return fmt.Errorf("read current meta: %w", err)
+	}
+	err = s.snapshot.Restore(ctx, slug, key)
 	if err != nil {
 		return fmt.Errorf("restore: %w", err)
 	}
-	if !superAdmin {
-		_, err = s.build.UpdateMeta(ctx, slug, func(m *build.SiteMeta) { m.MailEnabled = mailWas })
-		if err != nil {
-			return fmt.Errorf("keep mail grant after restore: %w", err)
+	_, err = s.build.UpdateMeta(ctx, slug, func(m *build.SiteMeta) {
+		m.OwnerID, m.Collaborators, m.Domains, m.PendingDomains, m.Private = cur.OwnerID, cur.Collaborators, cur.Domains, cur.PendingDomains, cur.Private
+		if !superAdmin {
+			m.MailEnabled = cur.MailEnabled
 		}
+	})
+	if err != nil {
+		return fmt.Errorf("keep access metadata after restore: %w", err)
 	}
-	// Restored Private/Domains/MailEnabled route through the indexes; without a rebuild they'd wait for an unrelated save.
+	// Restored settings (isolation, mail) route through the indexes; without a rebuild they'd wait for an unrelated save.
 	s.registry.rebuildIndexesLogging(ctx)
 	return nil
 }

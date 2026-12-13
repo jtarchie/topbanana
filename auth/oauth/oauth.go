@@ -180,6 +180,14 @@ type Config struct {
 	// second login system.
 	CurrentUser func(c *echo.Context) (string, bool)
 
+	// Generation returns the account's current generation (auth.User's).
+	// Every token is stamped with it and a refresh chain is refused once it
+	// changes, which is how "sign out everywhere", an admin revoke and
+	// account deletion reach MCP clients. auth.ErrUserNotFound means the
+	// account is gone. Required: without it a leaked refresh token outlives
+	// every revocation the host offers.
+	Generation func(ctx context.Context, email string) (string, error)
+
 	// LoginPath is where an unauthenticated browser is sent, with the original
 	// URL in a `return` query parameter. Defaults to /login.
 	LoginPath string
@@ -205,6 +213,8 @@ func New(cfg Config) (*Server, error) {
 		return nil, errors.New("oauth: Secret required")
 	case cfg.CurrentUser == nil:
 		return nil, errors.New("oauth: CurrentUser required — this package does not authenticate humans itself")
+	case cfg.Generation == nil:
+		return nil, errors.New("oauth: Generation required — without it refresh tokens survive account revocation")
 	case cfg.BaseURL == "":
 		return nil, errors.New("oauth: BaseURL required")
 	}
@@ -511,6 +521,7 @@ func (s *Server) Mount(e *echo.Echo) {
 	e.GET("/.well-known/oauth-authorization-server", s.authServerMetadataHandler)
 	e.POST("/oauth/register", s.registerHandler)
 	e.GET("/oauth/authorize", s.authorizeHandler)
+	e.POST("/oauth/authorize", s.consentHandler)
 	e.POST("/oauth/token", s.tokenHandler)
 }
 
@@ -636,72 +647,7 @@ func (s *Server) registerHandler(c *echo.Context) error {
 	})
 }
 
-// --- authorization endpoint -------------------------------------------------
-
-func (s *Server) authorizeHandler(c *echo.Context) error {
-	q := c.Request().URL.Query()
-	if q.Get("response_type") != "code" {
-		return mcpRespString(c, http.StatusBadRequest, "unsupported response_type (want code)")
-	}
-	if q.Get("code_challenge_method") != "S256" {
-		return mcpRespString(c, http.StatusBadRequest, "code_challenge_method must be S256")
-	}
-	challenge := q.Get("code_challenge")
-	if challenge == "" {
-		return mcpRespString(c, http.StatusBadRequest, "code_challenge is required")
-	}
-	clientID := q.Get("client_id")
-	client, ok, err := s.st.client(c.Request().Context(), clientID)
-	if err != nil {
-		slog.Warn("mcp.oauth.client_lookup_failed", "client_id", clientID, "err", err)
-		return mcpRespString(c, http.StatusInternalServerError, "client lookup failed")
-	}
-	if !ok {
-		// Logged because this is the one failure an operator cannot diagnose
-		// from the outside: the browser shows "unknown client_id" and nothing
-		// says which id, or whether any registration exists at all. A client
-		// that registered before registrations were persisted caches its id
-		// forever and presents a dead one on every attempt — indistinguishable
-		// from a typo without this line. client_id is a public identifier, not
-		// a credential, so it is safe to log.
-		slog.Warn("mcp.oauth.unknown_client",
-			"client_id", clientID,
-			"registered_clients", s.st.countClients(c.Request().Context()),
-			"hint", "if this is nonzero but yours is missing, the client cached an id from before registrations were stored; re-add the MCP server to force it to register again")
-		return mcpRespString(c, http.StatusBadRequest, "unknown client_id")
-	}
-	redirectURI := q.Get("redirect_uri")
-	if !client.allows(redirectURI) {
-		return mcpRespString(c, http.StatusBadRequest, "redirect_uri not registered for this client")
-	}
-
-	// Reuse the passkey session for human authentication. If the browser
-	// isn't signed in, bounce to /login; the user signs in and re-initiates
-	// the connection (their session cookie then satisfies this check).
-	email, ok := s.cfg.CurrentUser(c)
-	if !ok {
-		return mcpRedirect(c, s.cfg.LoginPath+"?return="+url.QueryEscape(c.Request().URL.String()))
-	}
-
-	code, err := s.st.newCode(c.Request().Context(), email, clientID, redirectURI, challenge)
-	if err != nil {
-		// Failing here is better than redirecting with a code the token
-		// endpoint can never resolve: the user sees the problem now instead of
-		// an opaque invalid_grant from their tool.
-		return mcpRespString(c, http.StatusInternalServerError, "could not issue authorization code")
-	}
-	dest, err := url.Parse(redirectURI)
-	if err != nil {
-		return mcpRespString(c, http.StatusBadRequest, "invalid redirect_uri")
-	}
-	rq := dest.Query()
-	rq.Set("code", code)
-	if state := q.Get("state"); state != "" {
-		rq.Set("state", state)
-	}
-	dest.RawQuery = rq.Encode()
-	return mcpRedirect(c, dest.String())
-}
+// --- authorization endpoint: see consent.go ---------------------------------
 
 // --- token endpoint ---------------------------------------------------------
 
@@ -760,7 +706,21 @@ func (s *Server) exchangeCode(c *echo.Context) error {
 			"error_description": "PKCE verification failed",
 		})
 	}
-	return s.grant(c, ac.Email, clientID, "", "")
+	gen, err := s.cfg.Generation(ctx, ac.Email)
+	if err != nil {
+		return s.generationErr(c, err)
+	}
+	return s.grant(c, ac.Email, clientID, "", "", gen)
+}
+
+// generationErr answers a failed account lookup: a missing account is a
+// verdict on the grant, anything else is the store and worth a retry.
+func (s *Server) generationErr(c *echo.Context, err error) error {
+	if errors.Is(err, auth.ErrUserNotFound) {
+		return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
+	}
+	slog.Warn("mcp.oauth.generation_lookup_failed", "err", err)
+	return mcpRespJSON(c, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
 }
 
 func (s *Server) exchangeRefresh(c *echo.Context) error {
@@ -795,23 +755,43 @@ func (s *Server) exchangeRefresh(c *echo.Context) error {
 	if !ok {
 		return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
 	}
-	return s.grant(c, rec.Email, clientID, rec.Family, rec.Successor)
+	// After redeem, so a grace retry is held to it too. The link is spent
+	// either way; a chain from an older generation has nothing to resume.
+	gen, err := s.cfg.Generation(ctx, rec.Email)
+	if err != nil {
+		return s.generationErr(c, err)
+	}
+	if gen != rec.Generation {
+		return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
+	}
+	return s.grant(c, rec.Email, clientID, rec.Family, rec.Successor, gen)
 }
 
 // grant mints an access token plus the refresh token that renews it. family
 // continues an existing rotation chain, or starts one when empty; refresh is
-// the successor redeemRefresh already reserved, or empty to mint one.
+// the successor redeemRefresh already reserved, or empty to mint one. gen is
+// the account generation both tokens are bound to.
 //
 // A failure to issue the refresh token fails the whole exchange rather than
 // returning the access token alone: a client that gets one without the other
 // looks connected for twelve hours and then needs a human, which is the exact
 // failure this is meant to end.
-func (s *Server) grant(c *echo.Context, email, clientID, family, refresh string) error {
-	token, err := auth.MintMCPToken(s.cfg.Secret, email, auth.MCPTokenTTL)
+func (s *Server) grant(c *echo.Context, email, clientID, family, refresh, gen string) error {
+	// A revoked registration's refresh sweep can miss a link rotated while it
+	// ran; refusing an unregistered client here is what makes that link inert.
+	_, registered, err := s.st.client(c.Request().Context(), clientID)
+	if err != nil {
+		slog.Warn("mcp.oauth.grant_client_lookup_failed", "err", err)
+		return mcpRespJSON(c, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
+	}
+	if !registered {
+		return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
+	}
+	token, err := auth.MintMCPToken(s.cfg.Secret, email, gen, auth.MCPTokenTTL)
 	if err != nil {
 		return mcpRespJSON(c, http.StatusInternalServerError, map[string]string{"error": "server_error"})
 	}
-	refresh, err = s.st.issueRefresh(c.Request().Context(), email, clientID, family, refresh)
+	refresh, err = s.st.issueRefresh(c.Request().Context(), email, clientID, family, refresh, gen)
 	if err != nil {
 		slog.Warn("mcp.oauth.issue_refresh_failed", "err", err)
 		return mcpRespJSON(c, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})

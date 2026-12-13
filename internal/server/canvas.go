@@ -222,7 +222,11 @@ func (s *sitesController) canvasHandler(c *echo.Context) error {
 
 	previewBase := "/s/" + url.PathEscape(slug)
 	if meta.Private {
-		previewBase = "/sp/" + url.PathEscape(slug) + "/" + mintPreviewToken(slug)
+		email := ""
+		if u := userFromContext(c); u != nil {
+			email = u.Email
+		}
+		previewBase = "/sp/" + url.PathEscape(slug) + "/" + s.mintPreviewToken(slug, email)
 	}
 	editURL := previewBase + "/" + page + "?tb_edit=1"
 

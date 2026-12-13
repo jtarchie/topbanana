@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,6 +31,8 @@ import (
 type siteRegistry struct {
 	store *store.Store
 	build *build.Service
+	// platform is the app's own domain; rebuildIndexes refuses to index any claim overlapping it.
+	platform string
 
 	mu            sync.RWMutex
 	domainIndex   map[string]string
@@ -43,10 +46,11 @@ type siteRegistry struct {
 
 // newSiteRegistry returns an empty registry; call initialRebuildIndexes (or
 // rebuildIndexes) to populate it from the bucket.
-func newSiteRegistry(st *store.Store, b *build.Service) *siteRegistry {
+func newSiteRegistry(st *store.Store, b *build.Service, platform string) *siteRegistry {
 	return &siteRegistry{
 		store:         st,
 		build:         b,
+		platform:      platform,
 		domainIndex:   map[string]string{},
 		slugIndex:     map[string]bool{},
 		ownerIndex:    map[string]string{},
@@ -76,7 +80,12 @@ func (r *siteRegistry) rebuildIndexes(ctx context.Context) error {
 	mails := map[string]time.Duration{}
 	for _, slug := range apps {
 		slugs[slug] = true
-		meta := r.build.ReadMeta(ctx, slug)
+		meta, err := r.build.ReadMetaStrict(ctx, slug)
+		if err != nil {
+			slog.Warn("site_index.meta_unreadable", "slug", slug, "err", err)
+			r.carryForward(slug, idx, owners, collabs, privates, isolated, mails)
+			continue
+		}
 		if meta.OwnerID != "" {
 			owners[slug] = meta.OwnerID
 		}
@@ -93,6 +102,11 @@ func (r *siteRegistry) rebuildIndexes(ctx context.Context) error {
 			mails[slug] = meta.MailTTL()
 		}
 		for _, d := range meta.Domains {
+			d = canonicalHost(d)
+			if r.platform != "" && (d == r.platform || strings.HasSuffix(d, "."+r.platform)) {
+				slog.Warn("site_index.platform_overlap", "domain", d, "slug", slug)
+				continue
+			}
 			if existing, dup := idx[d]; dup && existing != slug {
 				slog.Warn("site_index.duplicate", "domain", d, "kept", existing, "dropped", slug)
 				continue
@@ -111,6 +125,32 @@ func (r *siteRegistry) rebuildIndexes(ctx context.Context) error {
 	r.mu.Unlock()
 	slog.Info("site_index.rebuilt", "domains", len(idx), "slugs", len(slugs), "owners", len(owners), "shared", len(collabs), "private", len(privates))
 	return nil
+}
+
+// carryForward keeps a slug's previous index entries when its sidecar can't be read this sweep: a zero SiteMeta would publish a private site. A slug never indexed before is treated as private.
+func (r *siteRegistry) carryForward(slug string, idx, owners map[string]string, collabs map[string][]string, privates, isolated map[string]bool, mails map[string]time.Duration) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if !r.slugIndex[slug] || r.privateIndex[slug] {
+		privates[slug] = true
+	}
+	if o, ok := r.ownerIndex[slug]; ok {
+		owners[slug] = o
+	}
+	if c, ok := r.collabIndex[slug]; ok {
+		collabs[slug] = c
+	}
+	if r.isolatedIndex[slug] {
+		isolated[slug] = true
+	}
+	if ttl, ok := r.mailIndex[slug]; ok {
+		mails[slug] = ttl
+	}
+	for d, owner := range r.domainIndex {
+		if _, taken := idx[d]; owner == slug && !taken {
+			idx[d] = slug
+		}
+	}
 }
 
 // ownerOf returns the owner email recorded in the index for a slug, or
@@ -272,10 +312,15 @@ func (r *siteRegistry) mailTTL(slug string) (time.Duration, bool) {
 	return ttl, ok
 }
 
+// canonicalHost is the one spelling every host comparison uses: "Shop.Example." and "shop.example" are the same DNS name.
+func canonicalHost(host string) string {
+	return strings.TrimRight(strings.ToLower(host), ".")
+}
+
 // lookupCustomDomain returns the slug that owns host, if any.
 func (r *siteRegistry) lookupCustomDomain(host string) (string, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	slug, ok := r.domainIndex[host]
+	slug, ok := r.domainIndex[canonicalHost(host)]
 	return slug, ok
 }

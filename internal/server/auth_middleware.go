@@ -73,7 +73,7 @@ func (s *Server) requireUser(next echo.HandlerFunc) echo.HandlerFunc {
 			return echo.NewHTTPError(http.StatusServiceUnavailable, "could not check your session").Wrap(err)
 		}
 		if err != nil || user.Disabled {
-			s.auth.Passkey.Logout(c.Response(), c.Request())
+			s.auth.Logout(c.Response(), c.Request())
 			return c.Redirect(http.StatusSeeOther, "/login")
 		}
 		c.Set(userContextKey, user)

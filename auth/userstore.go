@@ -2,10 +2,15 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -111,6 +116,10 @@ func (s *UserStore) lockFor(email string) *sync.Mutex {
 // can be used to warm the cache or refresh after an external write.
 func (s *UserStore) Load(ctx context.Context, email string) (*User, error) {
 	email = NormalizeEmail(email)
+	// The anonymous ceremony hands us the raw username, which becomes a bucket key; nothing key-shaped reaches the store.
+	if !plausibleEmail(email) {
+		return nil, ErrUserNotFound
+	}
 	obj, err := s.blobs.Get(ctx, userKey(email))
 	if err != nil {
 		return nil, fmt.Errorf("auth: read user %s: %w", email, err)
@@ -127,6 +136,18 @@ func (s *UserStore) Load(ctx context.Context, email string) (*User, error) {
 	return user, nil
 }
 
+func plausibleEmail(email string) bool {
+	if !strings.Contains(email, "@") {
+		return false
+	}
+	for _, r := range email {
+		if r == '/' || r == '\\' || r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 // LookupCached returns the user from the ARC cache, or hits S3 on a miss
 // or stale entry. Public so middleware can use it on every authenticated
 // request without going through the passkey.User interface.
@@ -141,6 +162,11 @@ func (s *UserStore) LookupCached(ctx context.Context, email string) (*User, erro
 
 // Save writes the user record back to S3 and invalidates the cache. Safe
 // to call concurrently for different emails; per-email writes serialize.
+//
+// It never changes an existing record's Generation: every caller saves a copy
+// it read earlier, and writing that copy's value back after a revoke would
+// revive the MCP credentials the revoke ended. RotateGeneration is the only
+// writer of it; a new record keeps the one it was built with.
 func (s *UserStore) Save(ctx context.Context, user *User) error {
 	email := NormalizeEmail(user.Email)
 	if email == "" {
@@ -152,6 +178,32 @@ func (s *UserStore) Save(ctx context.Context, user *User) error {
 	lock.Lock()
 	defer lock.Unlock()
 
+	stored, err := s.readLocked(ctx, email)
+	if err != nil {
+		return err
+	}
+	if stored != nil {
+		user.Generation = stored.Generation
+	}
+	return s.putLocked(ctx, user)
+}
+
+// readLocked reads the stored record under the caller's per-email lock; nil
+// with a nil error means there is none, or none that parses.
+func (s *UserStore) readLocked(ctx context.Context, email string) (*User, error) {
+	obj, err := s.blobs.Get(ctx, userKey(email))
+	if err != nil {
+		return nil, fmt.Errorf("auth: read user %s: %w", email, err)
+	}
+	stored := &User{}
+	if obj.Content == "" || json.Unmarshal([]byte(obj.Content), stored) != nil {
+		return nil, nil //nolint:nilnil // absent and unreadable both mean nothing to preserve
+	}
+	return stored, nil
+}
+
+func (s *UserStore) putLocked(ctx context.Context, user *User) error {
+	email := user.Email
 	body, err := json.Marshal(user)
 	if err != nil {
 		return fmt.Errorf("auth: marshal user %s: %w", email, err)
@@ -237,10 +289,11 @@ func (s *UserStore) CreateFromInvite(ctx context.Context, inv Invite) (*User, er
 		return nil, err
 	}
 	user := &User{
-		Email:   email,
-		Role:    inv.Role,
-		Meta:    inv.Meta,
-		Created: time.Now().UTC(),
+		Email:      email,
+		Role:       inv.Role,
+		Meta:       inv.Meta,
+		Created:    time.Now().UTC(),
+		Generation: rand.Text(),
 	}
 	err = s.Save(ctx, user)
 	if err != nil {
@@ -298,21 +351,63 @@ func (s *UserStore) Create(username string) (passkey.User, error) {
 // Loads fresh rather than reusing a cached pointer, so it doesn't mutate a
 // *User another in-flight request is reading.
 func (s *UserStore) GrantEnrollment(ctx context.Context, email string) error {
+	_, err := s.OpenEnrollment(ctx, email)
+	return err
+}
+
+// OpenEnrollment is GrantEnrollment that also returns the browser secret Auth.EnrollmentGate demands; a discarded secret leaves the grant unusable through the gate.
+func (s *UserStore) OpenEnrollment(ctx context.Context, email string) (string, error) {
 	email = NormalizeEmail(email)
 	user, err := s.Load(ctx, email)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if user.Disabled {
-		return fmt.Errorf("auth: cannot grant enrollment to disabled user %s", email)
+		return "", fmt.Errorf("auth: cannot grant enrollment to disabled user %s", email)
+	}
+	secret, err := newToken()
+	if err != nil {
+		return "", err
 	}
 	user.EnrollUntil = time.Now().UTC().Add(EnrollmentGrantTTL)
+	user.EnrollKey = enrollKey(secret)
 	err = s.Save(ctx, user)
+	if err != nil {
+		return "", err
+	}
+	slog.Info("auth.enroll.granted", "email", email, "until", user.EnrollUntil)
+	return secret, nil
+}
+
+func enrollKey(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return hex.EncodeToString(sum[:])
+}
+
+// enrollmentBoundTo reads fresh: the grant is written by one request and checked by the next, possibly on another instance.
+func (s *UserStore) enrollmentBoundTo(ctx context.Context, email, secret string) bool {
+	user, err := s.Load(ctx, email)
+	if err != nil || user.Disabled || !user.MayEnroll(time.Now()) || user.EnrollKey == "" || secret == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(user.EnrollKey), []byte(enrollKey(secret))) == 1
+}
+
+// CloseEnrollment drops any open grant; a missing account has none to close.
+func (s *UserStore) CloseEnrollment(ctx context.Context, email string) error {
+	user, err := s.Load(ctx, email)
+	if errors.Is(err, ErrUserNotFound) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	slog.Info("auth.enroll.granted", "email", email, "until", user.EnrollUntil)
-	return nil
+	if user.EnrollUntil.IsZero() && user.EnrollKey == "" {
+		return nil
+	}
+	user.EnrollUntil = time.Time{}
+	user.EnrollKey = ""
+	return s.Save(ctx, user)
 }
 
 // Update persists a user record back to S3. Called by the library after
@@ -332,8 +427,32 @@ func (s *UserStore) Update(u passkey.User) error {
 	if !ok {
 		return fmt.Errorf("auth.update: unexpected user type %T", u)
 	}
+	// registerFinish never reaches Create, so a grant revoked between begin and finish is re-checked here: a new credential needs a still-open grant.
+	stored, err := s.Load(context.Background(), concrete.Email)
+	if err == nil && len(concrete.Credentials) > len(stored.Credentials) && (stored.Disabled || !stored.MayEnroll(time.Now())) {
+		slog.Warn("auth.enroll.refused", "email", stored.Email, "reason", "grant_closed_before_finish")
+		return ErrEnrollmentNotAllowed
+	}
 	concrete.EnrollUntil = time.Time{}
+	concrete.EnrollKey = ""
 	return s.Save(context.Background(), concrete)
+}
+
+// RotateGeneration replaces the account's Generation, which ends every MCP
+// credential issued under the old one. An address with no record has nothing
+// to end, so that is not an error: the admin revoke accepts any address.
+func (s *UserStore) RotateGeneration(ctx context.Context, email string) error {
+	email = NormalizeEmail(email)
+	lock := s.lockFor(email)
+	lock.Lock()
+	defer lock.Unlock()
+
+	user, err := s.readLocked(ctx, email)
+	if err != nil || user == nil {
+		return err
+	}
+	user.Generation = rand.Text()
+	return s.putLocked(ctx, user)
 }
 
 // Get resolves a user by their WebAuthnID (the email bytes). Used by the

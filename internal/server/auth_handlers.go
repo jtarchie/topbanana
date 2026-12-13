@@ -133,7 +133,7 @@ func (s *accountController) registerHandler(c *echo.Context) error {
 	// ceremony endpoints are unauthenticated, so without a grant registerBegin
 	// refuses and the invite would be decorative. Granting on the GET is safe
 	// because reaching here required a token that Get has just validated.
-	err = s.auth.Users.GrantEnrollment(ctx, inv.Email)
+	err = s.auth.SetEnrollmentCookie(c.Response(), c.Request(), inv.Email)
 	if err != nil {
 		return httpErr(http.StatusInternalServerError, "grant enrollment", err)
 	}
@@ -182,7 +182,7 @@ func (s *accountController) logoutHandler(c *echo.Context) error {
 	if s.auth == nil {
 		return notFound()
 	}
-	s.auth.Passkey.Logout(c.Response(), c.Request())
+	s.auth.Logout(c.Response(), c.Request())
 	return c.Redirect(http.StatusSeeOther, "/login") //nolint:wrapcheck
 }
 
@@ -250,7 +250,7 @@ func (s *accountController) accountSignOutEverywhereHandler(c *echo.Context) err
 	// RevokeAllForUser drops the server-side records (and, since the cache
 	// hardening, the in-memory entries too); Logout additionally clears this
 	// browser's cookie on the response so the redirect lands on a clean slate.
-	s.auth.Passkey.Logout(c.Response(), c.Request())
+	s.auth.Logout(c.Response(), c.Request())
 	slog.Info("account.signout_all", "email", email)
 	return c.Redirect(http.StatusSeeOther, "/login") //nolint:wrapcheck
 }
@@ -308,7 +308,7 @@ func (s *accountController) accountDeleteHandler(c *echo.Context) error {
 	}
 	s.revokePendingInvitesFor(ctx, email)
 	s.registry.rebuildIndexesLogging(ctx)
-	s.auth.Passkey.Logout(c.Response(), c.Request())
+	s.auth.Logout(c.Response(), c.Request())
 
 	slog.Info("account.delete", "email", email, "apps", apps, "shared_revoked", shared)
 	return c.Redirect(http.StatusSeeOther, "/login?flash="+urlEscape("Account deleted")) //nolint:wrapcheck
@@ -330,7 +330,7 @@ func (s *accountController) accountEnrollHandler(c *echo.Context) error {
 	if user == nil {
 		return notFound()
 	}
-	err := s.auth.Users.GrantEnrollment(c.Request().Context(), user.Email)
+	err := s.auth.SetEnrollmentCookie(c.Response(), c.Request(), user.Email)
 	if err != nil {
 		return httpErr(http.StatusInternalServerError, "grant enrollment", err)
 	}
@@ -391,7 +391,7 @@ func (s *Server) revokePendingInvitesFor(ctx context.Context, email string) {
 	}
 	for _, inv := range invites {
 		if inv.UsedBy == "" && auth.NormalizeEmail(inv.Email) == email {
-			revErr := s.auth.Invites.Revoke(ctx, inv.Token)
+			revErr := s.auth.RevokeInvite(ctx, inv.Token)
 			if revErr != nil {
 				slog.Warn("invite.cleanup.revoke_failed", "token", inv.Token, "err", revErr)
 			}

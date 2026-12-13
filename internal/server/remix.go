@@ -1,7 +1,6 @@
 package server
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -10,7 +9,6 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/jtarchie/topbanana/internal/build"
-	"github.com/jtarchie/topbanana/internal/quotas"
 )
 
 // remixHandler duplicates an existing app into a fresh slug owned by the
@@ -33,17 +31,7 @@ func (s *sitesController) remixHandler(c *echo.Context) error {
 
 	srcMeta := s.build.ReadMeta(ctx, srcSlug)
 
-	if s.auth != nil {
-		quotaErr := quotas.CheckMaxApps(caller, s.registry.countAppsFor(caller.Email), s.quotaDefaults)
-		if quotaErr != nil {
-			if errors.Is(quotaErr, quotas.ErrMaxAppsReached) {
-				return echo.NewHTTPError(http.StatusForbidden, quotaErr.Error())
-			}
-			return httpErr(http.StatusInternalServerError, "check quota", quotaErr)
-		}
-	}
-
-	dstSlug, err := s.allocateSlug(ctx)
+	dstSlug, err := s.claimSlug(ctx, "", caller, srcMeta.Template)
 	if err != nil {
 		return err
 	}
@@ -90,8 +78,6 @@ func (s *sitesController) remixHandler(c *echo.Context) error {
 		return httpErr(http.StatusInternalServerError, "write remix meta", err)
 	}
 
-	s.registry.markSlug(dstSlug)
-	s.registry.setOwner(dstSlug, caller.Email)
 	s.registry.rebuildIndexesLogging(ctx)
 
 	slog.Info("app.remix", "from", srcSlug, "to", dstSlug, "by", caller.Email)

@@ -145,7 +145,7 @@ func TestLLMEditRepro_TinytoolsNoOp(t *testing.T) {
 
 			// contextcheck: Start intentionally runs detached with its own
 			// build-timeout context, same as every production call site.
-			svc.Start(Params{ //nolint:contextcheck // see comment.
+			startErr := svc.Start(Params{ //nolint:contextcheck // see comment.
 				Slug:       slug,
 				Prompt:     svc.EditPromptWithHistory(ctx, slug, tc.prompt, ""),
 				LogKey:     "edit",
@@ -153,6 +153,9 @@ func TestLLMEditRepro_TinytoolsNoOp(t *testing.T) {
 				Seeds:      svc.EditSeeds(ctx, slug, tc.prompt),
 				UserPrompt: tc.prompt,
 			})
+			if startErr != nil {
+				t.Fatalf("start: %v", startErr)
+			}
 			status := waitForTerminal(t, tracker, slug, reproEditTimeout+time.Minute)
 
 			for _, txt := range texts.drain() {

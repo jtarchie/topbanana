@@ -303,7 +303,7 @@ func (s *adminController) adminInviteRevokeHandler(c *echo.Context) error {
 	if token == "" {
 		return notFound()
 	}
-	err := s.auth.Invites.Revoke(c.Request().Context(), token)
+	err := s.auth.RevokeInvite(c.Request().Context(), token)
 	if err != nil {
 		return httpErr(http.StatusInternalServerError, "revoke invite", err)
 	}

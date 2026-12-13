@@ -160,6 +160,14 @@ func (s *Server) invokeWithCAS(ctx context.Context, slug, name, src string, req 
 		if !snap.Dirty {
 			return resp, nil
 		}
+		// Functions only: the owner's own edits on the data page must still be able to shrink a blob that is already over.
+		body, err := json.Marshal(snap.Data)
+		if err != nil {
+			return sandbox.Response{}, fmt.Errorf("state size: %w", err)
+		}
+		if len(body) > state.MaxBytes {
+			return sandbox.Response{}, state.ErrTooLarge
+		}
 		err = s.state.Save(ctx, slug, snap)
 		if err == nil {
 			return resp, nil
@@ -397,6 +405,9 @@ func translateSandboxError(err error, slug, name string) error {
 	case errors.Is(err, sandbox.ErrResponseTooLarge):
 		slog.Warn("api.response_too_large", "slug", slug, "fn", name)
 		return echo.NewHTTPError(http.StatusInternalServerError, "function response too large")
+	case errors.Is(err, state.ErrTooLarge):
+		slog.Warn("api.state_full", "slug", slug, "fn", name)
+		return echo.NewHTTPError(http.StatusInsufficientStorage, "site storage full")
 	case errors.Is(err, state.ErrConflict):
 		slog.Warn("api.cas_exhausted", "slug", slug, "fn", name)
 		return echo.NewHTTPError(http.StatusServiceUnavailable, "state contention — retry shortly")
@@ -568,9 +579,25 @@ func collectFunctionNames(files []string) []string {
 	return names
 }
 
+// allowedFunctionHeaders is every response header a tenant function may set. Everything else is dropped: Set-Cookie (a Domain= cookie reaches every sibling site, and on /s/ it lands on the admin origin), the CSP and Cross-Origin-* the platform sets, and Cache-Control, whose no-store keeps a CDN from caching a per-call answer. Content-Type rides resp.ContentType.
+// ponytail: no cookies at all; allow host-only Set-Cookie on the tenant host (never on /s/) if a template ever needs visitor sessions.
+var allowedFunctionHeaders = map[string]bool{
+	"Location":            true,
+	"Content-Disposition": true,
+	"Content-Language":    true,
+	"Retry-After":         true,
+	// CORS, so an EnablesPublicAPI site can still be read cross-origin by browsers; never -Credentials, which would let another origin read with a visitor's cookies.
+	"Access-Control-Allow-Origin":  true,
+	"Access-Control-Allow-Methods": true,
+	"Access-Control-Allow-Headers": true,
+	"Access-Control-Max-Age":       true,
+}
+
 func writeSandboxResponse(c *echo.Context, resp sandbox.Response) error {
 	for k, v := range resp.Headers {
-		c.Response().Header().Set(k, v)
+		if allowedFunctionHeaders[http.CanonicalHeaderKey(k)] {
+			c.Response().Header().Set(k, v)
+		}
 	}
 	status := resp.Status
 	if status == 0 {

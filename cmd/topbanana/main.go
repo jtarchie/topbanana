@@ -326,17 +326,21 @@ func (a *storeAppLister) ListApps(ctx context.Context) ([]string, error) {
 // pulling in internal/build.
 type buildMetaAdapter struct{ b *build.Service }
 
-func (a *buildMetaAdapter) ReadOwnerID(ctx context.Context, slug string) (string, bool) {
-	meta := a.b.ReadMeta(ctx, slug)
-	return meta.OwnerID, meta.Template != ""
+func (a *buildMetaAdapter) ReadOwnerID(ctx context.Context, slug string) string {
+	return a.b.ReadMeta(ctx, slug).OwnerID
 }
 
-func (a *buildMetaAdapter) SetOwnerID(ctx context.Context, slug, ownerID string) error {
-	meta := a.b.ReadMeta(ctx, slug)
-	meta.OwnerID = ownerID
-	err := a.b.WriteMeta(ctx, slug, meta)
+// AssignOwnerIfUnset goes through UpdateMeta: ReadMeta's zero value on a failed read, written back, blanked Private/Domains/Collaborators and reassigned owned sites.
+func (a *buildMetaAdapter) AssignOwnerIfUnset(ctx context.Context, slug, ownerID string) (bool, error) {
+	assigned := false
+	_, err := a.b.UpdateMeta(ctx, slug, func(m *build.SiteMeta) {
+		assigned = m.OwnerID == ""
+		if assigned {
+			m.OwnerID = ownerID
+		}
+	})
 	if err != nil {
-		return fmt.Errorf("write meta %s: %w", slug, err)
+		return false, fmt.Errorf("update meta %s: %w", slug, err)
 	}
-	return nil
+	return assigned, nil
 }

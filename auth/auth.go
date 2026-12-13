@@ -2,9 +2,11 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jtarchie/topbanana/auth/blob"
@@ -74,6 +76,11 @@ type Auth struct {
 	// writes after loginFinish, computed once at construction time from the
 	// configured prefix. Exposed via SessionCookieName().
 	sessionCookieName string
+	// enrollCookieName carries the enrollment grant's browser secret; same prefix as the library's cookies.
+	enrollCookieName string
+	// lib*CookieName are the names the library itself reads and writes; withHostCookies maps them to the __Host- names browsers see.
+	libSessionCookieName string
+	libAuthCookieName    string
 	// stopFns are subsystem shutdown hooks (e.g. the auth-session sweep
 	// goroutine). Invoked by Close. Order doesn't matter — each hook only
 	// touches its own subsystem.
@@ -125,6 +132,7 @@ func New(cfg Config) (*Auth, error) {
 		return nil, err
 	}
 	invites := NewInviteStore(cfg.Blobs)
+	sessions.onRevokeAll = users.RotateGeneration
 
 	opts := []passkey.Option{
 		passkey.WithLogger(slogLogger{}),
@@ -151,6 +159,12 @@ func New(cfg Config) (*Auth, error) {
 		return nil, fmt.Errorf("auth: build passkey: %w", err)
 	}
 
+	// __Host- needs Secure, so local plain-HTTP dev keeps bare names.
+	external := ""
+	if !cfg.InsecureCookies {
+		external = hostCookiePrefix
+	}
+	libPrefix := strings.ToLower(cfg.CookieNamePrefix)
 	return &Auth{
 		Users:    users,
 		Sessions: sessions,
@@ -161,8 +175,11 @@ func New(cfg Config) (*Auth, error) {
 		// prefix + "Usid". Keep this in sync with the library's option, not
 		// with a hand-maintained constant — commits b30103b and 8c44f89
 		// were both the "constant drifted from prefix" bug.
-		sessionCookieName: cfg.CookieNamePrefix + "Usid",
-		stopFns:           []func(){stopAuthStore},
+		sessionCookieName:    external + libPrefix + "Usid",
+		enrollCookieName:     external + libPrefix + "Enroll",
+		libSessionCookieName: libPrefix + "Usid",
+		libAuthCookieName:    libPrefix + "Asid",
+		stopFns:              []func(){stopAuthStore},
 	}, nil
 }
 
@@ -177,9 +194,10 @@ func (a *Auth) Bootstrap(ctx context.Context) (string, error) {
 	}
 	if errors.Is(err, ErrUserNotFound) {
 		user = &User{
-			Email:   a.cfg.SuperAdminEmail,
-			Role:    RoleSuperAdmin,
-			Created: time.Now().UTC(),
+			Email:      a.cfg.SuperAdminEmail,
+			Role:       RoleSuperAdmin,
+			Created:    time.Now().UTC(),
+			Generation: rand.Text(),
 		}
 		saveErr := a.Users.Save(ctx, user)
 		if saveErr != nil {

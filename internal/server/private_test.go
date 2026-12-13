@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -265,6 +266,46 @@ func TestPrivateToggle_SettingsRoundTrip(t *testing.T) {
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("post-untoggle status: got %d want 200", resp.StatusCode)
+		}
+	}
+}
+
+// Audit (informational): a private slug's 404 went through the gzip wrapper (Vary: Accept-Encoding) while an unknown slug's did not, so existence leaked.
+func TestPrivateGating_404IndistinguishableFromUnknown(t *testing.T) {
+	st := minioStore(t)
+	ctx := context.Background()
+	slug := "privvary-" + freshSlug(t)
+	snapSvc := snapshot.New(st, 0)
+	cleanupSlug(t, ctx, st, snapSvc, slug)
+	mustWrite(t, ctx, st, slug, "index.html", "<h1>secret</h1>", "text/html")
+	writeMeta(t, ctx, st, slug, build.SiteMeta{OwnerID: "someone@test", Private: true})
+	rig := newPrivateRig(t, st, snapSvc)
+
+	for _, accept := range []string{"", "text/html"} {
+		got := make([]http.Header, 0, 2)
+		bodies := make([]string, 0, 2)
+		for _, host := range []string{slug, "nosuch-" + slug} {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Host = host + ".localhost"
+			req.Header.Set("Accept-Encoding", "gzip")
+			if accept != "" {
+				req.Header.Set("Accept", accept)
+			}
+			rec := httptest.NewRecorder()
+			rig.handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("%s: status %d", host, rec.Code)
+			}
+			h := rec.Header().Clone()
+			h.Del("Content-Length")
+			got = append(got, h)
+			bodies = append(bodies, rec.Body.String())
+		}
+		if fmt.Sprint(got[0]) != fmt.Sprint(got[1]) {
+			t.Errorf("accept %q: private %v vs unknown %v", accept, got[0], got[1])
+		}
+		if bodies[0] != bodies[1] {
+			t.Errorf("accept %q: bodies differ", accept)
 		}
 	}
 }

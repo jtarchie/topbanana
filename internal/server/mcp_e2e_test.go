@@ -99,7 +99,7 @@ func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // against the server's /mcp endpoint.
 func connectMCP(t *testing.T, srv *httptest.Server, email string) *mcp.ClientSession {
 	t.Helper()
-	token, err := auth.MintMCPToken(mcpTestSecret, email, auth.MCPTokenTTL)
+	token, err := auth.MintMCPToken(mcpTestSecret, email, "", auth.MCPTokenTTL)
 	if err != nil {
 		t.Fatalf("mint token: %v", err)
 	}
@@ -216,6 +216,23 @@ func TestMCP_NonOwnerSeesNotFound(t *testing.T) {
 	}
 	if strings.Contains(obj.Content, "Pwned") {
 		t.Fatal("non-owner edit must not be persisted")
+	}
+}
+
+// TestMCP_RunTranscriptRefusesDotDotKey: the prefix check alone passes a key a normalizing store would resolve into another site.
+func TestMCP_RunTranscriptRefusesDotDotKey(t *testing.T) {
+	st := minioStore(t)
+	slug := freshSlug(t)
+	const owner = "owner@example.com"
+	srv, authBlobs, _ := buildMCPTestServer(t, st, slug, owner)
+	seedUser(t, authBlobs, owner)
+	session := connectMCP(t, srv, owner)
+
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_run_transcript", Arguments: map[string]any{
+		"slug": slug, "key": "_edits/" + slug + "/../other-site/x.json",
+	}})
+	if err != nil || !res.IsError {
+		t.Fatalf("get_run_transcript with '..' = %v / %v, want a tool error", res, err)
 	}
 }
 

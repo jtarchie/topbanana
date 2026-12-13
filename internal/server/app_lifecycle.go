@@ -11,6 +11,7 @@ import (
 
 	"github.com/jtarchie/topbanana/auth"
 	"github.com/jtarchie/topbanana/internal/build"
+	"github.com/jtarchie/topbanana/internal/editrec"
 )
 
 // This file owns app deletion and ownership/domain mutation: deleteApp and its
@@ -49,6 +50,8 @@ type DeleteAppResult struct {
 // slug lists zero files and is a no-op, which is what makes the cascade
 // retry-safe.
 func (s *Server) deleteApp(ctx context.Context, slug string) (DeleteAppResult, error) {
+	// Before the sweep, or a run or queued compile writes the old site into the slug's next owner.
+	s.build.Retire(slug)
 	paths, err := s.store.List(ctx, slug)
 	if err != nil {
 		return DeleteAppResult{}, fmt.Errorf("list files: %w", err)
@@ -81,6 +84,11 @@ func (s *Server) deleteApp(ctx context.Context, slug string) (DeleteAppResult, e
 		if merr != nil {
 			return DeleteAppResult{}, fmt.Errorf("delete mail: %w", merr)
 		}
+	}
+	// Transcripts are top-level too and carry the old owner's prompts.
+	err = editrec.DeleteSite(ctx, s.store, slug)
+	if err != nil {
+		return DeleteAppResult{}, fmt.Errorf("delete transcripts: %w", err)
 	}
 
 	s.events.Forget(slug)
@@ -207,6 +215,9 @@ func (s *Server) claimDomain(raw, owningSlug string) (string, error) {
 	if host == s.domain || strings.HasSuffix(host, "."+s.domain) {
 		return "", fmt.Errorf("domain %q overlaps the main app domain", host)
 	}
+	if isInternalName(host) {
+		return "", fmt.Errorf("domain %q is not a public hostname", host)
+	}
 	if other, ok := s.registry.lookupCustomDomain(host); ok && other != owningSlug {
 		return "", fmt.Errorf("domain %q is already claimed by site %q", host, other)
 	}
@@ -232,6 +243,9 @@ func (s *Server) parseDomains(raw, owningSlug string) ([]string, error) {
 		}
 		seen[host] = true
 		out = append(out, host)
+	}
+	if len(out) > maxDomainsPerSite {
+		return nil, fmt.Errorf("at most %d custom domains per site", maxDomainsPerSite)
 	}
 	return out, nil
 }

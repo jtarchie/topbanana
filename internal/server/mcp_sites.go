@@ -12,7 +12,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/jtarchie/topbanana/internal/guide"
-	"github.com/jtarchie/topbanana/internal/quotas"
 	"github.com/jtarchie/topbanana/internal/templates"
 )
 
@@ -83,14 +82,8 @@ func (s *Server) registerCreateSite(srv *mcp.Server) {
 		if err != nil {
 			return nil, nil, err
 		}
-		// Same cap the web build path enforces; super admins bypass inside
-		// CheckMaxApps. Without this the MCP surface would be a way around a
-		// quota the UI honours.
-		err = quotas.CheckMaxApps(user, s.registry.countAppsFor(user.Email), s.quotaDefaults)
-		if err != nil {
-			return nil, nil, fmt.Errorf("cannot create site: %w", err)
-		}
-		slug, err := s.resolveSlug(ctx, strings.TrimSpace(in.Slug))
+		// Same claim as the web build path, quota included, so MCP is no way around either.
+		slug, err := s.claimSlug(ctx, strings.TrimSpace(in.Slug), user, tmpl.ID)
 		if err != nil {
 			return nil, nil, mcpPlainErr(err)
 		}
@@ -113,17 +106,6 @@ func (s *Server) registerCreateSite(srv *mcp.Server) {
 			}
 		}
 
-		// Register slug + owner before returning so the very next tool call
-		// (which will authorize against the registry) sees the site, without
-		// waiting on a ListApps sweep — same as buildHandler. Deliberately no
-		// full rebuildIndexes: these two entries are everything a brand-new
-		// site has (no custom domains, not private), and a rebuild replaces
-		// the maps from a fresh sweep, which would drop the markSlug of any
-		// web build still in flight — its slug folder doesn't exist in S3 yet,
-		// so ListApps can't see it, and HostAllowed would then refuse the TLS
-		// handshake for that user's progress page.
-		s.registry.markSlug(slug)
-		s.registry.setOwner(slug, user.Email)
 		slog.Info("site.create", "slug", slug, "template", tmpl.ID, "owner", user.Email, "via", "mcp")
 
 		files, err := s.store.List(ctx, slug)

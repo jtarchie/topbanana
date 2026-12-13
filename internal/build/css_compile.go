@@ -65,6 +65,7 @@ func (svc *Service) OptimizeCSS(ctx context.Context, slug string) {
 		return
 	}
 
+	epoch := svc.Epoch(slug)
 	pages, contents, err := svc.readPages(ctx, slug)
 	if err != nil {
 		slog.Warn("css.optimize.read_failed", "slug", slug, "err", err)
@@ -80,6 +81,12 @@ func (svc *Service) OptimizeCSS(ctx context.Context, slug string) {
 		return
 	}
 
+	// The compile slot is a queue; a site deleted meanwhile may belong to someone else now.
+	if !svc.Live(slug, epoch) {
+		slog.Warn("css.optimize.retired", "slug", slug)
+		return
+	}
+
 	// Publish the stylesheet before any page references it.
 	err = svc.store.Write(ctx, slug, "app.css", string(css), "text/css; charset=utf-8", nil)
 	if err != nil {
@@ -87,7 +94,7 @@ func (svc *Service) OptimizeCSS(ctx context.Context, slug string) {
 		return
 	}
 
-	rewritten := svc.rewritePages(ctx, slug, pages, contents)
+	rewritten := svc.rewritePages(ctx, slug, epoch, pages, contents)
 	slog.Info("css.optimize.done", "slug", slug, "bytes", len(css), "pages", len(pages), "rewritten", rewritten)
 }
 
@@ -172,9 +179,12 @@ func compileSiteCSS(ctx context.Context, cli string, args []string, daisyDir str
 
 // rewritePages swaps the CDN substrate for the local /app.css link on every
 // page and writes the changed ones back. Returns how many pages changed.
-func (svc *Service) rewritePages(ctx context.Context, slug string, pages []string, contents map[string]string) int {
+func (svc *Service) rewritePages(ctx context.Context, slug string, epoch uint64, pages []string, contents map[string]string) int {
 	rewritten := 0
 	for _, page := range pages {
+		if !svc.Live(slug, epoch) {
+			break
+		}
 		swapped, changed := swapSubstrateForLocalCSS(contents[page])
 		if !changed {
 			continue

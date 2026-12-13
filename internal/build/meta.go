@@ -43,10 +43,12 @@ var legacyMetaFiles = []string{".bloomhollow.json", ".buildabear.json"}
 // that resolve to this site. Lowercased + port-stripped on write; the server
 // builds a reverse Host → slug index from them.
 type SiteMeta struct {
-	Template         string    `json:"template"`
-	Created          time.Time `json:"created"`
-	Domains          []string  `json:"domains,omitempty"`
-	EnablesFunctions bool      `json:"enables_functions,omitempty"`
+	Template string    `json:"template"`
+	Created  time.Time `json:"created"`
+	Domains  []string  `json:"domains,omitempty"`
+	// PendingDomains are claimed but not yet DNS-verified: never indexed, so they neither route nor block another site's claim.
+	PendingDomains   []string `json:"pending_domains,omitempty"`
+	EnablesFunctions bool     `json:"enables_functions,omitempty"`
 	// EnablesPublicAPI opts the site's /api/* routes out of the same-origin
 	// check applied to state-changing requests. Off by default so a freshly
 	// built site can't be drive-by-spammed from another origin. Turn on for
@@ -121,14 +123,28 @@ func (svc *Service) WriteMeta(ctx context.Context, slug string, meta SiteMeta) e
 	return nil
 }
 
-// NormalizeDomain lowercases and strips an optional port from a user-entered
-// host. Returns an error for empty input or anything that isn't a plausible
+// CreateMeta writes the sidecar only if none exists, so it can serve as the one-winner claim on a new slug; a lost race returns store.ErrPrecondition.
+func (svc *Service) CreateMeta(ctx context.Context, slug string, meta SiteMeta) error {
+	body, err := json.Marshal(meta)
+	if err != nil {
+		return fmt.Errorf("encode site meta: %w", err)
+	}
+	_, err = svc.store.WriteConditional(ctx, slug, MetaFile, string(body), "application/json", nil, "")
+	if err != nil {
+		return fmt.Errorf("create site meta: %w", err)
+	}
+	return nil
+}
+
+// NormalizeDomain lowercases, strips an optional port and any trailing dot
+// (the FQDN spelling of the same host) from a user-entered host. Returns an error for empty input or anything that isn't a plausible
 // hostname (catches obvious typos like trailing slashes or schemes).
 func NormalizeDomain(raw string) (string, error) {
 	h := strings.ToLower(strings.TrimSpace(raw))
 	if i := strings.LastIndex(h, ":"); i != -1 {
 		h = h[:i]
 	}
+	h = strings.TrimRight(h, ".")
 	if h == "" {
 		return "", errors.New("empty domain")
 	}
@@ -191,6 +207,12 @@ func (svc *Service) UpdateMeta(ctx context.Context, slug string, mutate func(*Si
 		slog.Info("site_meta.cas_retry", "slug", slug, "attempt", attempt+1)
 	}
 	return SiteMeta{}, fmt.Errorf("%w: %w", ErrMetaConflict, lastErr)
+}
+
+// ReadMetaStrict is ReadMeta for callers that decide access from the result: a failed read or decode is an error, never a zero SiteMeta (no owner, not private).
+func (svc *Service) ReadMetaStrict(ctx context.Context, slug string) (SiteMeta, error) {
+	meta, _, err := svc.readMetaForUpdate(ctx, slug, false)
+	return meta, err
 }
 
 // readMetaForUpdate is ReadMeta's error-returning sibling: it reports a failed

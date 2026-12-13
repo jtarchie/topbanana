@@ -6,7 +6,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -17,41 +16,63 @@ import (
 	"github.com/jtarchie/topbanana/internal/quotas"
 )
 
+// exportSlots bounds exports in flight across all users: each holds a zstd encoder and one file in memory for as long as the client takes to read, and the VM is 256 MB.
+// ponytail: a slot is held while the client reads, so two slow readers block every export until they finish; add a per-write deadline (http.ResponseController.SetWriteDeadline) if that bites.
+var exportSlots = make(chan struct{}, 2)
+
 // exportHandler streams a tar.zst archive of the slug's site files back to
 // the caller as an attachment. requireSlugOwnership gates the route so only
 // the owner (or a super admin) can download. No snapshot is taken — export
 // is read-only.
 func (s *sitesController) exportHandler(c *echo.Context) error {
+	select {
+	case exportSlots <- struct{}{}:
+		defer func() { <-exportSlots }()
+	default:
+		return echo.NewHTTPError(http.StatusTooManyRequests, "another export is running; try again in a moment")
+	}
+
 	slug := c.Param("slug")
 	ctx := c.Request().Context()
 
 	meta := s.build.ReadMeta(ctx, slug)
 
-	archive, err := portable.Export(ctx, s.store, slug, meta)
-	if err != nil {
-		return httpErr(http.StatusInternalServerError, "build export archive", err)
-	}
-
 	filename := fmt.Sprintf("%s-%s%s", slug, time.Now().UTC().Format("20060102T150405Z"), portable.ArchiveExt)
-	c.Response().Header().Set("Content-Type", portable.ArchiveContentType)
-	c.Response().Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
-	c.Response().Header().Set("Content-Length", strconv.Itoa(len(archive)))
+	h := c.Response().Header()
+	h.Set("Content-Type", portable.ArchiveContentType)
+	h.Set("Content-Disposition", `attachment; filename="`+filename+`"`)
 
-	slog.Info("app.export", "slug", slug, "bytes", len(archive))
-
-	_, err = c.Response().Write(archive)
+	cw := &countingWriter{w: c.Response()}
+	err := portable.ExportTo(ctx, cw, s.store, slug, meta)
 	if err != nil {
-		// Client likely disconnected mid-download; logging suffices.
-		slog.Warn("export.write_failed", "slug", slug, "err", err)
+		if cw.n == 0 {
+			h.Del("Content-Disposition")
+			return httpErr(http.StatusInternalServerError, "build export archive", err)
+		}
+		// Headers are gone; the client holds a truncated archive, which import rejects.
+		slog.Warn("export.failed_mid_stream", "slug", slug, "bytes", cw.n, "err", err)
+		return nil
 	}
+	slog.Info("app.export", "slug", slug, "bytes", cw.n)
 	return nil
 }
 
+// countingWriter tells a failure before the first byte (still a clean error response) from one mid-stream.
+type countingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (cw *countingWriter) Write(p []byte) (int, error) {
+	n, err := cw.w.Write(p)
+	cw.n += int64(n)
+	return n, err //nolint:wrapcheck
+}
+
 // importHandler accepts a tar.zst archive and materialises it as a new site
-// under a new slug owned by the caller. The slug is only registered in the
-// in-memory index after extraction succeeds, so a partial import never shows
-// up in /apps or in subdomain routing — failed imports tidy themselves and
-// leave no trace.
+// under a new slug owned by the caller. claimSlug registers the slug up front;
+// a failed import deletes its files and rebuilds the index, so it leaves no
+// trace in /apps or subdomain routing.
 func (s *sitesController) importHandler(c *echo.Context) error {
 	ctx := c.Request().Context()
 
@@ -94,8 +115,7 @@ func (s *sitesController) importHandler(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusRequestEntityTooLarge, fmt.Sprintf("archive exceeds %d bytes", portable.MaxArchiveBytes))
 	}
 
-	requested := strings.TrimSpace(c.FormValue("slug"))
-	slug, err := s.resolveSlug(ctx, requested)
+	slug, err := s.claimSlug(ctx, strings.TrimSpace(c.FormValue("slug")), caller, "")
 	if err != nil {
 		return err
 	}
@@ -108,6 +128,7 @@ func (s *sitesController) importHandler(c *echo.Context) error {
 		if cleanupErr != nil {
 			slog.Warn("import.cleanup_failed", "slug", slug, "err", cleanupErr)
 		}
+		s.registry.rebuildIndexesLogging(ctx)
 		return mapImportError(err)
 	}
 
@@ -125,11 +146,10 @@ func (s *sitesController) importHandler(c *echo.Context) error {
 		if cleanupErr != nil {
 			slog.Warn("import.cleanup_failed", "slug", slug, "err", cleanupErr)
 		}
+		s.registry.rebuildIndexesLogging(ctx)
 		return httpErr(http.StatusInternalServerError, "write imported meta", err)
 	}
 
-	s.registry.markSlug(slug)
-	s.registry.setOwner(slug, caller.Email)
 	s.snapshotBefore(ctx, slug, "import")
 	s.registry.rebuildIndexesLogging(ctx)
 
