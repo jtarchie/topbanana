@@ -115,10 +115,13 @@ func (s *Server) subdomainMiddleware() echo.MiddlewareFunc {
 				// correspond to a real app. Stops scanner traffic from
 				// generating per-request log noise and from waking up the S3
 				// lookup path.
-				if strings.Contains(slug, ".") || validateSlug(slug) != nil || !s.registry.slugExists(slug) {
-					return notFound()
-				}
-				return gz(func(c *echo.Context) error { return s.dispatchSite(c, slug) })(c)
+				// Inside gz like a known slug: the wrapper adds Vary, and a private site's 404 (from dispatchSite) must not differ from this one.
+				return gz(func(c *echo.Context) error {
+					if strings.Contains(slug, ".") || validateSlug(slug) != nil || !s.registry.slugExists(slug) {
+						return notFound()
+					}
+					return s.dispatchSite(c, slug)
+				})(c)
 			}
 
 			if slug, ok := s.registry.lookupCustomDomain(host); ok {
