@@ -113,7 +113,7 @@ func (s *Server) uploadTicketHandler(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusRequestEntityTooLarge, fmt.Sprintf("file exceeds %d bytes", limit))
 	}
 
-	resp, err := s.storeUploadedAsset(c.Request().Context(), slug, c.QueryParam("filename"), body)
+	resp, err := s.storeUploadedAsset(c.Request().Context(), slug, ticket.Email, c.QueryParam("filename"), body)
 	if err != nil {
 		return err
 	}

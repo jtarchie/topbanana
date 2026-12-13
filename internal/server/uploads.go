@@ -65,7 +65,7 @@ const captionTimeout = 90 * time.Second
 // (the extension is forced from the sniff, never trusted), derives a safe
 // assets/ path, best-effort captions, snapshots, and writes. Returns an
 // echo.HTTPError carrying the right 4xx/5xx status for both callers to surface.
-func (s *Server) storeUploadedAsset(ctx context.Context, slug, filename string, body []byte) (uploadResponse, error) {
+func (s *Server) storeUploadedAsset(ctx context.Context, slug, email, filename string, body []byte) (uploadResponse, error) {
 	contentType, ext, ok := uploadKind(filename, body)
 	if !ok {
 		return uploadResponse{}, echo.NewHTTPError(http.StatusUnsupportedMediaType, fmt.Sprintf("unsupported type %q (allowed: jpeg, png, gif, webp, wasm, and text files named %s)", contentType, textedit.TextAssetExtList()))
@@ -97,6 +97,14 @@ func (s *Server) storeUploadedAsset(ctx context.Context, slug, filename string, 
 	}
 	if caption.Description != "" {
 		metadata["description"] = caption.Description
+	}
+
+	// Access was checked before a client-paced body and a slow caption; a collaborator removed meanwhile must not commit.
+	if s.auth != nil {
+		_, authErr := s.authorizeSlugOwner(ctx, email, slug)
+		if authErr != nil {
+			return uploadResponse{}, notFound()
+		}
 	}
 
 	s.snapshotBefore(ctx, slug, snapshot.ReasonUpload)

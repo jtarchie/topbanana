@@ -261,7 +261,11 @@ func (s *assetsController) uploadHandler(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusRequestEntityTooLarge, fmt.Sprintf("file exceeds %d bytes", maxUploadBytes))
 	}
 
-	resp, err := s.storeUploadedAsset(c.Request().Context(), slug, header.Filename, body)
+	email := ""
+	if u := userFromContext(c); u != nil {
+		email = u.Email
+	}
+	resp, err := s.storeUploadedAsset(c.Request().Context(), slug, email, header.Filename, body)
 	if err != nil {
 		return err
 	}
