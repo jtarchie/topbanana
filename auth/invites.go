@@ -227,3 +227,20 @@ func (s *InviteStore) save(ctx context.Context, inv *Invite) error {
 	}
 	return nil
 }
+
+// RevokeInvite deletes the invite and closes any enrollment window its link already opened; the grant lives on the user record, so deleting the blob alone left it live.
+func (a *Auth) RevokeInvite(ctx context.Context, token string) error {
+	obj, err := a.Invites.blobs.Get(ctx, inviteKey(token))
+	if err != nil {
+		return fmt.Errorf("auth: read invite: %w", err)
+	}
+	err = a.Invites.Revoke(ctx, token)
+	if err != nil {
+		return err
+	}
+	inv := &Invite{}
+	if obj.Content == "" || json.Unmarshal([]byte(obj.Content), inv) != nil || inv.UsedBy != "" {
+		return nil
+	}
+	return a.Users.CloseEnrollment(ctx, inv.Email)
+}

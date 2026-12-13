@@ -2,6 +2,9 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -298,21 +301,63 @@ func (s *UserStore) Create(username string) (passkey.User, error) {
 // Loads fresh rather than reusing a cached pointer, so it doesn't mutate a
 // *User another in-flight request is reading.
 func (s *UserStore) GrantEnrollment(ctx context.Context, email string) error {
+	_, err := s.OpenEnrollment(ctx, email)
+	return err
+}
+
+// OpenEnrollment is GrantEnrollment that also returns the browser secret Auth.EnrollmentGate demands; a discarded secret leaves the grant unusable through the gate.
+func (s *UserStore) OpenEnrollment(ctx context.Context, email string) (string, error) {
 	email = NormalizeEmail(email)
 	user, err := s.Load(ctx, email)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if user.Disabled {
-		return fmt.Errorf("auth: cannot grant enrollment to disabled user %s", email)
+		return "", fmt.Errorf("auth: cannot grant enrollment to disabled user %s", email)
+	}
+	secret, err := newToken()
+	if err != nil {
+		return "", err
 	}
 	user.EnrollUntil = time.Now().UTC().Add(EnrollmentGrantTTL)
+	user.EnrollKey = enrollKey(secret)
 	err = s.Save(ctx, user)
+	if err != nil {
+		return "", err
+	}
+	slog.Info("auth.enroll.granted", "email", email, "until", user.EnrollUntil)
+	return secret, nil
+}
+
+func enrollKey(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return hex.EncodeToString(sum[:])
+}
+
+// enrollmentBoundTo reads fresh: the grant is written by one request and checked by the next, possibly on another instance.
+func (s *UserStore) enrollmentBoundTo(ctx context.Context, email, secret string) bool {
+	user, err := s.Load(ctx, email)
+	if err != nil || user.Disabled || !user.MayEnroll(time.Now()) || user.EnrollKey == "" || secret == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(user.EnrollKey), []byte(enrollKey(secret))) == 1
+}
+
+// CloseEnrollment drops any open grant; a missing account has none to close.
+func (s *UserStore) CloseEnrollment(ctx context.Context, email string) error {
+	user, err := s.Load(ctx, email)
+	if errors.Is(err, ErrUserNotFound) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	slog.Info("auth.enroll.granted", "email", email, "until", user.EnrollUntil)
-	return nil
+	if user.EnrollUntil.IsZero() && user.EnrollKey == "" {
+		return nil
+	}
+	user.EnrollUntil = time.Time{}
+	user.EnrollKey = ""
+	return s.Save(ctx, user)
 }
 
 // Update persists a user record back to S3. Called by the library after
@@ -332,7 +377,14 @@ func (s *UserStore) Update(u passkey.User) error {
 	if !ok {
 		return fmt.Errorf("auth.update: unexpected user type %T", u)
 	}
+	// registerFinish never reaches Create, so a grant revoked between begin and finish is re-checked here: a new credential needs a still-open grant.
+	stored, err := s.Load(context.Background(), concrete.Email)
+	if err == nil && len(concrete.Credentials) > len(stored.Credentials) && (stored.Disabled || !stored.MayEnroll(time.Now())) {
+		slog.Warn("auth.enroll.refused", "email", stored.Email, "reason", "grant_closed_before_finish")
+		return ErrEnrollmentNotAllowed
+	}
 	concrete.EnrollUntil = time.Time{}
+	concrete.EnrollKey = ""
 	return s.Save(context.Background(), concrete)
 }
 

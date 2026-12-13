@@ -54,7 +54,7 @@ func (s *Server) mountRoutes(e *echo.Echo) {
 	// single-tenant path.
 	if s.auth != nil {
 		authMux := http.NewServeMux()
-		s.auth.Passkey.MountRoutes(authMux, "/auth/")
+		s.auth.MountRoutes(authMux, "/auth/")
 		e.Any("/auth/*", echo.WrapHandler(authMux))
 		(&accountController{s}).registerAuthPages(e)
 	}

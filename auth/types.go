@@ -137,6 +137,8 @@ type User struct {
 	// grant is written by one request and read by the next, which on a
 	// multi-instance deploy is a different process.
 	EnrollUntil time.Time `json:"enroll_until,omitempty"`
+	// EnrollKey is sha256(hex) of the one-time secret held in the opening browser's cookie, so the grant is not usable by anyone who merely knows the address.
+	EnrollKey string `json:"enroll_key,omitempty"`
 }
 
 // MayEnroll reports whether the account currently holds a live enrollment

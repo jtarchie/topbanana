@@ -74,6 +74,8 @@ type Auth struct {
 	// writes after loginFinish, computed once at construction time from the
 	// configured prefix. Exposed via SessionCookieName().
 	sessionCookieName string
+	// enrollCookieName carries the enrollment grant's browser secret; same prefix as the library's cookies.
+	enrollCookieName string
 	// stopFns are subsystem shutdown hooks (e.g. the auth-session sweep
 	// goroutine). Invoked by Close. Order doesn't matter — each hook only
 	// touches its own subsystem.
@@ -162,6 +164,7 @@ func New(cfg Config) (*Auth, error) {
 		// with a hand-maintained constant — commits b30103b and 8c44f89
 		// were both the "constant drifted from prefix" bug.
 		sessionCookieName: cfg.CookieNamePrefix + "Usid",
+		enrollCookieName:  cfg.CookieNamePrefix + "Enroll",
 		stopFns:           []func(){stopAuthStore},
 	}, nil
 }
