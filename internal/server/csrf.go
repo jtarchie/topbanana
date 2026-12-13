@@ -31,6 +31,9 @@ func sameOriginRequest(r *http.Request) bool {
 	switch r.Header.Get("Sec-Fetch-Site") {
 	case "cross-site", "same-site":
 		return false
+	case "same-origin":
+		// Authoritative: a same-origin form under no-referrer can carry Origin: null.
+		return true
 	}
 	origin := r.Header.Get("Origin")
 	if origin == "" {

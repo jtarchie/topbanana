@@ -154,6 +154,8 @@ func (s *Server) sameOrigin(r *http.Request) bool {
 	switch r.Header.Get("Sec-Fetch-Site") {
 	case "cross-site", "same-site":
 		return false
+	case "same-origin":
+		return true
 	}
 	origin := r.Header.Get("Origin")
 	if origin == "" {
