@@ -661,6 +661,23 @@ func Delete(ctx context.Context, st *store.Store, key string) error {
 	return nil
 }
 
+// DeleteSite sweeps both prefixes, because summaries outlive transcripts a failed Trim missed and a reused slug must inherit neither.
+func DeleteSite(ctx context.Context, st *store.Store, slug string) error {
+	for _, prefix := range []string{Prefix + slug + "/", SummariesPrefix + slug + "/"} {
+		keys, err := st.ListPrefix(ctx, prefix)
+		if err != nil {
+			return fmt.Errorf("list %s: %w", prefix, err)
+		}
+		for _, k := range keys {
+			err = st.DeleteRaw(ctx, k)
+			if err != nil {
+				return fmt.Errorf("delete %s: %w", k, err)
+			}
+		}
+	}
+	return nil
+}
+
 // Trim deletes the oldest transcripts beyond `keep`. Best-effort logging on
 // individual failures; mirrors snapshot.trim semantics.
 func Trim(ctx context.Context, st *store.Store, slug string, keep int) {

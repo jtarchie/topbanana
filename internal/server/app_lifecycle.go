@@ -11,6 +11,7 @@ import (
 
 	"github.com/jtarchie/topbanana/auth"
 	"github.com/jtarchie/topbanana/internal/build"
+	"github.com/jtarchie/topbanana/internal/editrec"
 )
 
 // This file owns app deletion and ownership/domain mutation: deleteApp and its
@@ -83,6 +84,11 @@ func (s *Server) deleteApp(ctx context.Context, slug string) (DeleteAppResult, e
 		if merr != nil {
 			return DeleteAppResult{}, fmt.Errorf("delete mail: %w", merr)
 		}
+	}
+	// Transcripts are top-level too and carry the old owner's prompts.
+	err = editrec.DeleteSite(ctx, s.store, slug)
+	if err != nil {
+		return DeleteAppResult{}, fmt.Errorf("delete transcripts: %w", err)
 	}
 
 	s.events.Forget(slug)
