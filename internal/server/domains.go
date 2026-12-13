@@ -145,6 +145,9 @@ type domainStatus struct {
 	Cert   domainCertStatus  `json:"cert"`
 	Mail   *domainMailStatus `json:"mail,omitempty"`
 	Detail string            `json:"detail,omitempty"`
+	// Pending: claimed by this site, waiting on the Verification record before it routes.
+	Pending      bool       `json:"pending_verification,omitempty"`
+	Verification *dnsRecord `json:"verification_record,omitempty"`
 }
 
 // DomainResolver is the slice of *net.Resolver the domain checks use.

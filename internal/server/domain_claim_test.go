@@ -29,7 +29,8 @@ func seedSidecar(t *testing.T, st *store.Store, slug string, meta build.SiteMeta
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Write(context.Background(), slug, build.MetaFile, string(body), "application/json", nil); err != nil {
+	err = st.Write(context.Background(), slug, build.MetaFile, string(body), "application/json", nil)
+	if err != nil {
 		t.Fatal(err)
 	}
 }
@@ -39,7 +40,8 @@ func TestClaimDomain_TrailingDotIsThePlatformDomain(t *testing.T) {
 	t.Parallel()
 	s, _ := newDomainTestServer(t)
 	for _, raw := range []string{"localhost.", "evil.localhost.", "EVIL.LOCALHOST..", "evil.localhost.:443"} {
-		if host, err := s.claimDomain(raw, "squat"); err == nil {
+		host, err := s.claimDomain(raw, "squat")
+		if err == nil {
 			t.Errorf("claimDomain(%q) = %q; want refused as the platform domain", raw, host)
 		}
 	}
@@ -54,7 +56,8 @@ func TestRebuildIndexes_LegacyDottedDomains(t *testing.T) {
 	t.Parallel()
 	s, st := newDomainTestServer(t)
 	seedSidecar(t, st, "squat", build.SiteMeta{OwnerID: "a@example.com", Domains: []string{"localhost.", "x.localhost.", "Shop.Example."}, MailEnabled: true})
-	if err := s.registry.rebuildIndexes(context.Background()); err != nil {
+	err := s.registry.rebuildIndexes(context.Background())
+	if err != nil {
 		t.Fatal(err)
 	}
 	for _, h := range []string{"localhost", "localhost.", "x.localhost", "x.localhost."} {
@@ -82,6 +85,13 @@ func TestAttachDomain_ConcurrentClaimsPersistOnce(t *testing.T) {
 	ctx := context.Background()
 	seedSidecar(t, st, "site-a", build.SiteMeta{OwnerID: "a@example.com"})
 	seedSidecar(t, st, "site-b", build.SiteMeta{OwnerID: "b@example.com"})
+	// Both proven, so the only thing keeping one claim is the lock.
+	txt := map[string][]string{}
+	for round := range 30 {
+		host := fmt.Sprintf("race-%d.example", round)
+		txt["_topbanana."+host] = []string{domainVerifyToken("site-a", "a@example.com", host), domainVerifyToken("site-b", "b@example.com", host)}
+	}
+	s.resolver = fakeResolver{txt: txt}
 	for round := range 30 {
 		host := fmt.Sprintf("race-%d.example", round)
 		var wg sync.WaitGroup
@@ -98,5 +108,78 @@ func TestAttachDomain_ConcurrentClaimsPersistOnce(t *testing.T) {
 		if holders > 1 {
 			t.Fatalf("round %d: both sidecars hold %s", round, host)
 		}
+	}
+}
+
+// An unproven claim must not route, take mail or block the real owner, whose DNS proof then wins the host.
+func TestAttachDomain_RequiresProofOfControl(t *testing.T) {
+	t.Parallel()
+	s, st := newDomainTestServer(t)
+	ctx := context.Background()
+	seedSidecar(t, st, "squat", build.SiteMeta{OwnerID: "evil@example.com", MailEnabled: true})
+	seedSidecar(t, st, "victim", build.SiteMeta{OwnerID: "v@example.com"})
+	seedSidecar(t, st, "cnamed", build.SiteMeta{OwnerID: "c@example.com"})
+	err := s.registry.rebuildIndexes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := fakeResolver{txt: map[string][]string{}, cname: map[string]string{}}
+	s.resolver = res
+
+	_, added, meta, err := s.attachDomain(ctx, "squat", "victim-co.example")
+	if err != nil || !added || len(meta.Domains) != 0 || len(meta.PendingDomains) != 1 {
+		t.Fatalf("squat attach: added=%v meta=%+v err=%v; want parked pending", added, meta, err)
+	}
+	if slug, ok := s.registry.lookupCustomDomain("victim-co.example"); ok {
+		t.Fatalf("unverified claim routes to %q", slug)
+	}
+	if _, _, ok := s.MailRoute("victim-co.example"); ok {
+		t.Fatal("unverified claim accepts mail")
+	}
+	if s.HostAllowed("victim-co.example") {
+		t.Fatal("unverified claim is allowed a certificate")
+	}
+
+	res.txt["_topbanana.victim-co.example"] = []string{domainVerifyToken("victim", "v@example.com", "victim-co.example")}
+	_, _, meta, err = s.attachDomain(ctx, "victim", "victim-co.example")
+	if err != nil || !slices.Contains(meta.Domains, "victim-co.example") {
+		t.Fatalf("victim attach with TXT proof: meta=%+v err=%v; want routed", meta, err)
+	}
+	if slug, _ := s.registry.lookupCustomDomain("victim-co.example"); slug != "victim" {
+		t.Fatalf("host routes to %q; want victim", slug)
+	}
+	if got := s.verifyPending(ctx, "squat"); len(got) != 0 {
+		t.Fatalf("squatter promoted %v off the victim's proof", got)
+	}
+}
+
+// A CNAME proves control only for the site it names, and proof arriving after the claim promotes it on the next check.
+func TestAttachDomain_CNAMEAndLateProof(t *testing.T) {
+	t.Parallel()
+	s, st := newDomainTestServer(t)
+	ctx := context.Background()
+	seedSidecar(t, st, "squat", build.SiteMeta{OwnerID: "evil@example.com"})
+	seedSidecar(t, st, "cnamed", build.SiteMeta{OwnerID: "c@example.com"})
+	res := fakeResolver{txt: map[string][]string{}, cname: map[string]string{}}
+	s.resolver = res
+
+	res.cname["www.cnamed.example"] = "cnamed.localhost"
+	if _, _, meta, _ := s.attachDomain(ctx, "squat", "www.cnamed.example"); len(meta.Domains) != 0 {
+		t.Fatalf("a CNAME to another site's address verified the squatter: %+v", meta)
+	}
+	if _, _, meta, _ := s.attachDomain(ctx, "cnamed", "www.cnamed.example"); !slices.Contains(meta.Domains, "www.cnamed.example") {
+		t.Fatalf("CNAME to the site's own address did not verify: %+v", meta)
+	}
+
+	_, _, _, err := s.attachDomain(ctx, "cnamed", "late.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.txt["_topbanana.late.example"] = []string{domainVerifyToken("cnamed", "c@example.com", "late.example")}
+	if got := s.verifyPending(ctx, "cnamed"); !slices.Equal(got, []string{"late.example"}) {
+		t.Fatalf("verifyPending = %v; want late.example promoted", got)
+	}
+	if slug, _ := s.registry.lookupCustomDomain("late.example"); slug != "cnamed" {
+		t.Fatalf("late.example routes to %q after verification", slug)
 	}
 }

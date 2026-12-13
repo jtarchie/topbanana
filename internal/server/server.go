@@ -1075,9 +1075,22 @@ func (s *sitesController) settingsSubmitHandler(c *echo.Context) error {
 
 	ctx := c.Request().Context()
 
+	domains, derr := s.parseDomains(c.FormValue("domains"), slug)
+	if derr != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, derr.Error())
+	}
+	// Proof is checked before the lock (DNS is slow) and only for hosts not already routed; saving again re-checks pending ones.
+	cur := s.build.ReadMeta(ctx, slug)
+	proven := map[string]bool{}
+	for _, h := range domains {
+		if !containsHost(cur.Domains, h) && s.provesControl(ctx, slug, cur.OwnerID, h) {
+			proven[h] = true
+		}
+	}
+
 	s.domainMu.Lock()
 	defer s.domainMu.Unlock()
-	domains, derr := s.parseDomains(c.FormValue("domains"), slug)
+	domains, derr = s.parseDomains(c.FormValue("domains"), slug)
 	if derr != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, derr.Error())
 	}
@@ -1092,8 +1105,17 @@ func (s *sitesController) settingsSubmitHandler(c *echo.Context) error {
 	// survives the retry.
 	var added []string
 	_, err = s.build.UpdateMeta(ctx, slug, func(m *build.SiteMeta) {
-		added = newlyAddedDomains(m.Domains, domains)
-		m.Domains = domains
+		var routed, pending []string
+		for _, h := range domains {
+			if containsHost(m.Domains, h) || proven[h] {
+				routed = append(routed, h)
+			} else {
+				pending = append(pending, h)
+			}
+		}
+		added = newlyAddedDomains(m.Domains, routed)
+		m.Domains = routed
+		m.PendingDomains = pending
 		// Only honour the override when the template doesn't already enable
 		// functions. Templates that do (contact-form, guestbook, tiny-shop) keep
 		// functions on regardless of the per-site bit, so the form's checked-state
@@ -1110,6 +1132,6 @@ func (s *sitesController) settingsSubmitHandler(c *echo.Context) error {
 	}
 	s.registry.rebuildIndexesLogging(ctx)
 	s.preWarmCerts(added)
-	slog.Info("settings.save", "slug", slug, "user", callerEmail(c), "domains", len(domains), "private", c.FormValue("private") == "on")
+	slog.Info("settings.save", "slug", slug, "user", callerEmail(c), "domains", len(domains), "proven", len(proven), "private", c.FormValue("private") == "on")
 	return c.Redirect(http.StatusSeeOther, "/manage/"+slug) //nolint:wrapcheck
 }

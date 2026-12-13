@@ -356,6 +356,7 @@ func (s *Server) registerGetSite(srv *mcp.Server) {
 			"enables_functions":     meta.EnablesFunctions,
 			"cross_origin_isolated": meta.CrossOriginIsolated,
 			"domains":               meta.Domains,
+			"pending_domains":       meta.PendingDomains,
 			"domain_records":        records,
 			"site_host":             s.cnameTarget(in.Slug),
 			"url":                   s.mcpSiteURL(in.Slug),

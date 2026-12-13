@@ -61,7 +61,8 @@ func TestClaimDomain_RefusesInternalNames(t *testing.T) {
 	t.Parallel()
 	s, _ := newDomainTestServer(t)
 	for _, raw := range []string{"db.internal", "printer.local", "1.0.0.10.in-addr.arpa", "box.home.arpa"} {
-		if _, err := s.claimDomain(raw, "site"); err == nil {
+		_, err := s.claimDomain(raw, "site")
+		if err == nil {
 			t.Errorf("claimDomain(%q) accepted an internal name", raw)
 		}
 	}
