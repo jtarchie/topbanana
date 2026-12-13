@@ -17,6 +17,7 @@ func (a *Auth) SetEnrollmentCookie(w http.ResponseWriter, r *http.Request, email
 	if err != nil {
 		return err
 	}
+	//nolint:gosec // Secure is off only under InsecureCookies (plain-HTTP dev), like the library's own cookies.
 	http.SetCookie(w, &http.Cookie{
 		Name:     a.enrollCookieName,
 		Value:    secret,
@@ -86,7 +87,7 @@ func scrubErrors(next http.Handler) http.Handler {
 		w.Header().Del("Content-Length")
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(sw.status)
-		_ = json.NewEncoder(w).Encode(ceremonyFailed)
+		_, _ = w.Write([]byte(`"` + ceremonyFailed + `"` + "\n"))
 	})
 }
 

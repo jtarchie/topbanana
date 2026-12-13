@@ -92,7 +92,8 @@ func (s *Server) authorizeHandler(c *echo.Context) error {
 		name = "an application"
 	}
 	host := req.redirectURI
-	if u, perr := url.Parse(req.redirectURI); perr == nil && u.Host != "" {
+	u, perr := url.Parse(req.redirectURI)
+	if perr == nil && u.Host != "" {
 		host = u.Host
 	}
 	fields := map[string]string{"consent": s.consentToken(req)}

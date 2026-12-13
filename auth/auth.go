@@ -177,7 +177,7 @@ func New(cfg Config) (*Auth, error) {
 		enrollCookieName:     external + libPrefix + "Enroll",
 		libSessionCookieName: libPrefix + "Usid",
 		libAuthCookieName:    libPrefix + "Asid",
-		stopFns:           []func(){stopAuthStore},
+		stopFns:              []func(){stopAuthStore},
 	}, nil
 }
 

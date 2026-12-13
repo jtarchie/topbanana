@@ -59,15 +59,21 @@ func TestHostCookies_CeremonyAndSessionUseHostPrefix(t *testing.T) {
 	if ceremony == nil || ceremony.Name != "__Host-bhAsid" || !ceremony.Secure || ceremony.Path != "/" {
 		t.Fatalf("ceremony cookie not __Host-: %+v", ceremony)
 	}
+}
 
-	// A planted bare copy must never reach the library, whatever order the browser sends them in.
+// A planted bare copy must never reach the library, whatever order the browser sends them in.
+func TestHostCookies_PlantedBareCookieDropped(t *testing.T) {
+	t.Parallel()
+	a, _ := secureRig(t)
 	req := httptest.NewRequest(http.MethodPost, "/auth/passkey/registerFinish", nil)
 	req.Header.Set("Cookie", "bhAsid=planted; __Host-bhAsid=real; bhUsid=planted")
 	lib := a.toLibCookies(req)
-	if ck, err := lib.Cookie("bhAsid"); err != nil || ck.Value != "real" {
+	ck, err := lib.Cookie("bhAsid")
+	if err != nil || ck.Value != "real" {
 		t.Errorf("library sees ceremony cookie %v (%v), want the __Host- value", ck, err)
 	}
-	if _, err := lib.Cookie("bhUsid"); err == nil {
+	_, err = lib.Cookie("bhUsid")
+	if err == nil {
 		t.Error("a planted bare session cookie reached the library")
 	}
 }

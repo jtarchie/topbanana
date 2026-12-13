@@ -28,7 +28,7 @@ func (a *Auth) withHostCookies(next http.Handler) http.Handler {
 func (a *Auth) toLibCookies(r *http.Request) *http.Request {
 	lib := a.libCookieNames()
 	r2 := r.Clone(r.Context())
-	r2.Header.Del("Cookie")
+	pairs := []string{}
 	for _, ck := range r.Cookies() {
 		name := ck.Name
 		if isOneOf(name, lib) {
@@ -37,8 +37,9 @@ func (a *Auth) toLibCookies(r *http.Request) *http.Request {
 		if bare, ok := strings.CutPrefix(name, hostCookiePrefix); ok && isOneOf(bare, lib) {
 			name = bare
 		}
-		r2.AddCookie(&http.Cookie{Name: name, Value: ck.Value})
+		pairs = append(pairs, name+"="+ck.Value)
 	}
+	r2.Header.Set("Cookie", strings.Join(pairs, "; "))
 	return r2
 }
 

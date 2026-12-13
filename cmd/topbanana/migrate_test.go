@@ -30,12 +30,14 @@ func TestMigrateOwnership_PreservesOwnedAndUnreadableSidecars(t *testing.T) {
 	owned, _ := json.Marshal(build.SiteMeta{OwnerID: "bob@example.test", Private: true})
 	const badBody = `{"owner_id": "bob@example.test", "private": true,`
 	for slug, meta := range map[string]string{emptyTpl: string(owned), bad: badBody} {
-		if err := st.Write(ctx, slug, build.MetaFile, meta, "application/json", nil); err != nil {
+		err := st.Write(ctx, slug, build.MetaFile, meta, "application/json", nil)
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, slug := range []string{emptyTpl, bad, unowned} {
-		if err := st.Write(ctx, slug, "index.html", "<h1>a</h1>", "text/html", nil); err != nil {
+		err := st.Write(ctx, slug, "index.html", "<h1>a</h1>", "text/html", nil)
+		if err != nil {
 			t.Fatal(err)
 		}
 	}

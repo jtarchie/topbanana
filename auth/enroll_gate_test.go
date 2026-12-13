@@ -107,7 +107,8 @@ func TestEnrollmentGate_FinishAfterRevokeRefused(t *testing.T) {
 		t.Fatalf("close: %v", err)
 	}
 	user.PutCredential(webauthn.Credential{ID: []byte("attacker-cred")})
-	if err := a.Users.Update(user); err == nil {
+	err = a.Users.Update(user)
+	if err == nil {
 		t.Fatal("a new credential was saved after the grant was closed")
 	}
 	after, _ := a.Users.Load(ctx, probe)
