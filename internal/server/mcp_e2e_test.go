@@ -219,6 +219,23 @@ func TestMCP_NonOwnerSeesNotFound(t *testing.T) {
 	}
 }
 
+// TestMCP_RunTranscriptRefusesDotDotKey: the prefix check alone passes a key a normalizing store would resolve into another site.
+func TestMCP_RunTranscriptRefusesDotDotKey(t *testing.T) {
+	st := minioStore(t)
+	slug := freshSlug(t)
+	const owner = "owner@example.com"
+	srv, authBlobs, _ := buildMCPTestServer(t, st, slug, owner)
+	seedUser(t, authBlobs, owner)
+	session := connectMCP(t, srv, owner)
+
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_run_transcript", Arguments: map[string]any{
+		"slug": slug, "key": "_edits/" + slug + "/../other-site/x.json",
+	}})
+	if err != nil || !res.IsError {
+		t.Fatalf("get_run_transcript with '..' = %v / %v, want a tool error", res, err)
+	}
+}
+
 func TestMCP_BadTokenRejectedByBearerMiddleware(t *testing.T) {
 	st := minioStore(t)
 	slug := freshSlug(t)

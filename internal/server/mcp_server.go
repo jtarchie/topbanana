@@ -19,6 +19,7 @@ import (
 	"github.com/jtarchie/topbanana/auth"
 	"github.com/jtarchie/topbanana/internal/editrec"
 	"github.com/jtarchie/topbanana/internal/lint"
+	"github.com/jtarchie/topbanana/internal/store"
 	"github.com/jtarchie/topbanana/internal/templates"
 	"github.com/jtarchie/topbanana/internal/textedit"
 )
@@ -903,7 +904,8 @@ func (s *Server) registerGetRunTranscript(srv *mcp.Server) {
 		// Scope the key to this slug's transcript prefix so a caller can't read
 		// another site's transcript by passing an arbitrary key.
 		want := editrec.Prefix + in.Slug + "/"
-		if !strings.HasPrefix(in.Key, want) {
+		// The prefix check alone passes "../", which a normalizing store would resolve into another site.
+		if !strings.HasPrefix(in.Key, want) || store.ValidateObjectPath(in.Key) != nil {
 			return nil, nil, fmt.Errorf("transcript key must be under %q", want)
 		}
 		tr, err := editrec.Read(ctx, s.store, in.Key)
