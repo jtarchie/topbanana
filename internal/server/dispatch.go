@@ -115,10 +115,13 @@ func (s *Server) subdomainMiddleware() echo.MiddlewareFunc {
 				// correspond to a real app. Stops scanner traffic from
 				// generating per-request log noise and from waking up the S3
 				// lookup path.
-				if strings.Contains(slug, ".") || validateSlug(slug) != nil || !s.registry.slugExists(slug) {
-					return notFound()
-				}
-				return gz(func(c *echo.Context) error { return s.dispatchSite(c, slug) })(c)
+				// Inside gz like a known slug: the wrapper adds Vary, and a private site's 404 (from dispatchSite) must not differ from this one.
+				return gz(func(c *echo.Context) error {
+					if strings.Contains(slug, ".") || validateSlug(slug) != nil || !s.registry.slugExists(slug) {
+						return notFound()
+					}
+					return s.dispatchSite(c, slug)
+				})(c)
 			}
 
 			if slug, ok := s.registry.lookupCustomDomain(host); ok {
@@ -208,6 +211,7 @@ func (s *Server) dispatchSite(c *echo.Context, slug string) error {
 	// nothing the visitor couldn't already see.
 	c.Set(siteSlugKey, slug)
 	s.setIsolationHeaders(c, slug)
+	setPathMountHeaders(c)
 	// Event-photo-wall reserved endpoints (POST /_photos, GET /_photos/approved).
 	// Claimed only when the path shape matches, so non-photo-wall sites don't
 	// pay a metadata read on every request.
@@ -225,7 +229,7 @@ func (s *Server) dispatchSite(c *echo.Context, slug string) error {
 // Set here rather than in serveHTMLPage because the pair has to ride on more
 // than the document: a worker script is only loadable by an isolated page when
 // its own response carries COEP, and a function that returns a page should be
-// isolated like a stored one (its own headers still win, they are set later).
+// isolated like a stored one (functions cannot override these: see allowedFunctionHeaders).
 //
 // The /s and /sp mounts are skipped: their HTML is CSP-sandboxed to an opaque
 // origin, which can never be isolated, so the headers would only block the
@@ -237,6 +241,16 @@ func (s *Server) setIsolationHeaders(c *echo.Context, slug string) {
 	h := c.Response().Header()
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
 	h.Set("Cross-Origin-Embedder-Policy", "require-corp")
+}
+
+// setPathMountHeaders sandboxes every /s and /sp response, not just stored HTML: an SVG, an XHTML file or a function's HTML is a document too, and on this mount it shares the admin origin. Set after the private gate, so a private site's 404 matches an unknown slug's. Functions cannot override it (see allowedFunctionHeaders).
+func setPathMountHeaders(c *echo.Context) {
+	if c.Get(pathMountKey) == nil {
+		return
+	}
+	h := c.Response().Header()
+	h.Set("Content-Security-Policy", pathMountCSP)
+	h.Set("X-Content-Type-Options", "nosniff")
 }
 
 // previewTokenAllows reports whether a validated preview token satisfies the

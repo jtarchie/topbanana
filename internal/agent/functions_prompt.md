@@ -19,7 +19,7 @@ module.exports = function (request) {
 };
 ```
 
-The handler must return a value built from a `response.*` builder (below) or a plain object of shape `{ status, contentType, body, headers }`. Returning nothing produces a 204.
+The handler must return a value built from a `response.*` builder (below) or a plain object of shape `{ status, contentType, body, headers }`. Returning nothing produces a 204. Only `Location`, `Content-Disposition`, `Content-Language`, `Retry-After` and `Access-Control-Allow-Origin/-Methods/-Headers/-Max-Age` survive in `headers`; anything else (cookies included) is dropped.
 
 ### `request`
 

@@ -74,3 +74,18 @@ func TestAdminOriginGuard_RefusesSiblingOrigin(t *testing.T) {
 		t.Errorf("/oauth/token refused on Origin; MCP clients must keep working")
 	}
 }
+
+// Admin pages could be framed by any origin (clickjacking); only the consent page refused.
+func TestAdminHost_RefusesCrossOriginFraming(t *testing.T) {
+	st := minioStore(t)
+	rig := newPrivateRig(t, st, snapshot.New(st, 0))
+	for host, want := range map[string]string{"localhost": "SAMEORIGIN", "nosuch.localhost": ""} {
+		req := httptest.NewRequest(http.MethodGet, "/login", nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		rig.handler.ServeHTTP(rec, req)
+		if got := rec.Header().Get("X-Frame-Options"); got != want {
+			t.Errorf("%s: X-Frame-Options = %q, want %q", host, got, want)
+		}
+	}
+}

@@ -206,6 +206,12 @@ func (svc *Service) UpdateMeta(ctx context.Context, slug string, mutate func(*Si
 	return SiteMeta{}, fmt.Errorf("%w: %w", ErrMetaConflict, lastErr)
 }
 
+// ReadMetaStrict is ReadMeta for callers that decide access from the result: a failed read or decode is an error, never a zero SiteMeta (no owner, not private).
+func (svc *Service) ReadMetaStrict(ctx context.Context, slug string) (SiteMeta, error) {
+	meta, _, err := svc.readMetaForUpdate(ctx, slug, false)
+	return meta, err
+}
+
 // readMetaForUpdate is ReadMeta's error-returning sibling: it reports a failed
 // read instead of degrading to a zero value, and returns the ETag the write
 // half has to match. An absent sidecar yields ("", zero meta) — an empty ETag

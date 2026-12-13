@@ -14,6 +14,8 @@ var adminOriginExempt = []string{"/oauth/token", "/oauth/register", "/mcp/", "/u
 func adminOriginGuard() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
+			// Admin host only (subdomainMiddleware already dispatched site hosts). SAMEORIGIN, not DENY: the canvas frames /s/ and the inbox frames mail HTML, both same-origin; a handler's own header (the OAuth consent page's DENY) still wins.
+			c.Response().Header().Set("X-Frame-Options", "SAMEORIGIN")
 			r := c.Request()
 			if isAPISafeMethod(r.Method) || adminOriginExemptPath(r.URL.Path) {
 				return next(c)
