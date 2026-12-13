@@ -371,7 +371,10 @@ func (s *Server) effectiveTiersFor(user *auth.User) model.TierMap {
 // inline status strip and open the /events/:slug SSE stream. SSE subscribers
 // learn about the build through the events tracker.
 func (s *Server) startBuild(c *echo.Context, p build.Params) error {
-	s.build.Start(p)
+	err := s.build.Start(p)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusConflict, err.Error())
+	}
 	return c.Redirect(http.StatusSeeOther, "/workspace/"+p.Slug+"?building=1") //nolint:wrapcheck
 }
 

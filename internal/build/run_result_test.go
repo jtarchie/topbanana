@@ -72,7 +72,7 @@ func TestService_Start_EmitsResultWithChangedFiles(t *testing.T) {
 	slug := buildSlug(t)
 	cleanupSlug(t, svc.store, slug)
 
-	svc.Start(Params{
+	startErr := svc.Start(Params{
 		Slug:         slug,
 		Prompt:       "build it",
 		LogKey:       "build",
@@ -80,6 +80,9 @@ func TestService_Start_EmitsResultWithChangedFiles(t *testing.T) {
 		SeedSkeleton: true,
 		OwnerID:      "tester@example.com",
 	})
+	if startErr != nil {
+		t.Fatalf("start: %v", startErr)
+	}
 	if status := waitForTerminal(t, tracker, slug, 30*time.Second); status != events.StatusCompleted {
 		t.Fatalf("status = %q, want completed", status)
 	}
@@ -119,13 +122,16 @@ func TestService_Start_EmitsEmptyResultWhenNothingChanged(t *testing.T) {
 		t.Fatalf("seed index.html: %v", err)
 	}
 
-	svc.Start(Params{
+	startErr := svc.Start(Params{
 		Slug:       slug,
 		Prompt:     "make this line white",
 		UserPrompt: "make this line white",
 		LogKey:     "edit",
 		Template:   templates.Get("blank"),
 	})
+	if startErr != nil {
+		t.Fatalf("start: %v", startErr)
+	}
 	if status := waitForTerminal(t, tracker, slug, 30*time.Second); status != events.StatusCompleted {
 		t.Fatalf("status = %q, want completed", status)
 	}
@@ -160,7 +166,7 @@ func TestService_Start_RecordsSnapshotIdentityAndSummary(t *testing.T) {
 	slug := buildSlug(t)
 	cleanupSlug(t, st, slug)
 
-	svc.Start(Params{
+	startErr := svc.Start(Params{
 		Slug:         slug,
 		Prompt:       "build it",
 		LogKey:       "build",
@@ -168,6 +174,9 @@ func TestService_Start_RecordsSnapshotIdentityAndSummary(t *testing.T) {
 		SeedSkeleton: true,
 		OwnerID:      "tester@example.com",
 	})
+	if startErr != nil {
+		t.Fatalf("start: %v", startErr)
+	}
 	if status := waitForTerminal(t, tracker, slug, 30*time.Second); status != events.StatusCompleted {
 		t.Fatalf("status = %q, want completed", status)
 	}
@@ -211,7 +220,7 @@ func TestService_Start_MachineryRunsEmitNoResult(t *testing.T) {
 	slug := buildSlug(t)
 	cleanupSlug(t, svc.store, slug)
 
-	svc.Start(Params{
+	startErr := svc.Start(Params{
 		Slug:         slug,
 		Prompt:       "internal pass",
 		LogKey:       "relint",
@@ -219,6 +228,9 @@ func TestService_Start_MachineryRunsEmitNoResult(t *testing.T) {
 		SeedSkeleton: true,
 		OwnerID:      "tester@example.com",
 	})
+	if startErr != nil {
+		t.Fatalf("start: %v", startErr)
+	}
 	if status := waitForTerminal(t, tracker, slug, 30*time.Second); status != events.StatusCompleted {
 		t.Fatalf("status = %q, want completed", status)
 	}

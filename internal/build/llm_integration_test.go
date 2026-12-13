@@ -232,7 +232,7 @@ func TestLLM_Build_Smoke(t *testing.T) {
 	cleanupSlug(t, st, slug)
 
 	tmpl := mustTemplate(t, "link-in-bio")
-	svc.Start(Params{
+	startErr := svc.Start(Params{
 		Slug:         slug,
 		Prompt:       "Build a link-in-bio page for a musician named Kira Vale with links to her latest single, tour dates, and social profiles.",
 		LogKey:       "test.llm.smoke",
@@ -240,6 +240,9 @@ func TestLLM_Build_Smoke(t *testing.T) {
 		SeedSkeleton: true,
 		OwnerID:      "llm-e2e@example.com",
 	})
+	if startErr != nil {
+		t.Fatalf("start: %v", startErr)
+	}
 
 	status := waitForTerminal(t, tracker, slug, llmWaitDeadline)
 	assertBuiltSite(t, st, svc, tracker, slug, tmpl, status)
@@ -255,7 +258,7 @@ func TestLLM_Build_Template(t *testing.T) {
 	cleanupSlug(t, st, slug)
 
 	tmpl := mustTemplate(t, "landing-page")
-	svc.Start(Params{
+	startErr := svc.Start(Params{
 		Slug:         slug,
 		Prompt:       "Create a launch page for a productivity app called FocusFlow with a headline, three feature highlights, and a call-to-action to join the waitlist.",
 		LogKey:       "test.llm.template",
@@ -263,6 +266,9 @@ func TestLLM_Build_Template(t *testing.T) {
 		SeedSkeleton: true,
 		OwnerID:      "llm-e2e@example.com",
 	})
+	if startErr != nil {
+		t.Fatalf("start: %v", startErr)
+	}
 
 	status := waitForTerminal(t, tracker, slug, llmWaitDeadline)
 	assertBuiltSite(t, st, svc, tracker, slug, tmpl, status)
@@ -280,7 +286,7 @@ func TestLLM_Build_ThenEdit(t *testing.T) {
 	tmpl := mustTemplate(t, "resume")
 
 	// Initial build.
-	svc.Start(Params{
+	startErr := svc.Start(Params{
 		Slug:         slug,
 		Prompt:       "Create a resume site for a backend engineer named Devin Park with a summary, work experience, and a skills section.",
 		LogKey:       "test.llm.edit.build",
@@ -288,6 +294,9 @@ func TestLLM_Build_ThenEdit(t *testing.T) {
 		SeedSkeleton: true,
 		OwnerID:      "llm-e2e@example.com",
 	})
+	if startErr != nil {
+		t.Fatalf("start: %v", startErr)
+	}
 	status := waitForTerminal(t, tracker, slug, llmWaitDeadline)
 	assertBuiltSite(t, st, svc, tracker, slug, tmpl, status)
 
@@ -297,7 +306,7 @@ func TestLLM_Build_ThenEdit(t *testing.T) {
 
 	// Edit pass. EditPrompt mirrors how the server composes a site-wide edit.
 	userMsg := "Change the name in the heading to Devin J. Park."
-	svc.Start(Params{
+	startErr = svc.Start(Params{
 		Slug:         slug,
 		Prompt:       EditPrompt(userMsg, ""),
 		UserPrompt:   userMsg,
@@ -306,6 +315,9 @@ func TestLLM_Build_ThenEdit(t *testing.T) {
 		SeedSkeleton: false,
 		OwnerID:      "llm-e2e@example.com",
 	})
+	if startErr != nil {
+		t.Fatalf("start: %v", startErr)
+	}
 	status = waitForTerminal(t, tracker, slug, llmWaitDeadline)
 	assertBuiltSite(t, st, svc, tracker, slug, tmpl, status)
 }

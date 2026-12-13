@@ -298,7 +298,7 @@ func TestService_Start_FailsWhenNoIndexHTML(t *testing.T) {
 	slug := buildSlug(t)
 	cleanupSlug(t, st, slug)
 
-	svc.Start(Params{
+	startErr := svc.Start(Params{
 		Slug:         slug,
 		Prompt:       "build me something",
 		LogKey:       "test.build.noindex",
@@ -306,6 +306,9 @@ func TestService_Start_FailsWhenNoIndexHTML(t *testing.T) {
 		SeedSkeleton: true,
 		OwnerID:      "tester@example.com",
 	})
+	if startErr != nil {
+		t.Fatalf("start: %v", startErr)
+	}
 
 	status := waitForTerminal(t, tracker, slug, 60*time.Second)
 	if status != events.StatusFailed {
@@ -335,7 +338,7 @@ func TestService_Start_HappyPathSeedsSkeletonWritesMetaCompletes(t *testing.T) {
 	slug := buildSlug(t)
 	cleanupSlug(t, st, slug)
 
-	svc.Start(Params{
+	startErr := svc.Start(Params{
 		Slug:         slug,
 		Prompt:       "hello",
 		LogKey:       "test.build",
@@ -343,6 +346,9 @@ func TestService_Start_HappyPathSeedsSkeletonWritesMetaCompletes(t *testing.T) {
 		SeedSkeleton: true,
 		OwnerID:      "tester@example.com",
 	})
+	if startErr != nil {
+		t.Fatalf("start: %v", startErr)
+	}
 
 	status := waitForTerminal(t, tracker, slug, 30*time.Second)
 	if status != events.StatusCompleted {
@@ -399,7 +405,7 @@ func TestService_Start_LintRetryFixesAndCompletes(t *testing.T) {
 	slug := buildSlug(t)
 	cleanupSlug(t, st, slug)
 
-	svc.Start(Params{
+	startErr := svc.Start(Params{
 		Slug:         slug,
 		Prompt:       "hello",
 		LogKey:       "test.build",
@@ -407,6 +413,9 @@ func TestService_Start_LintRetryFixesAndCompletes(t *testing.T) {
 		SeedSkeleton: true,
 		OwnerID:      "tester@example.com",
 	})
+	if startErr != nil {
+		t.Fatalf("start: %v", startErr)
+	}
 
 	status := waitForTerminal(t, tracker, slug, 30*time.Second)
 	if status != events.StatusCompleted {
@@ -511,13 +520,16 @@ func TestService_Start_MaxLintRetriesExceededFails(t *testing.T) {
 	slug := buildSlug(t)
 	cleanupSlug(t, st, slug)
 
-	svc.Start(Params{
+	startErr := svc.Start(Params{
 		Slug:         slug,
 		Prompt:       "hello",
 		LogKey:       "test.build",
 		Template:     templates.Get("blank"),
 		SeedSkeleton: true,
 	})
+	if startErr != nil {
+		t.Fatalf("start: %v", startErr)
+	}
 
 	status := waitForTerminal(t, tracker, slug, 30*time.Second)
 	if status != events.StatusFailed {
@@ -555,13 +567,16 @@ func TestService_Start_TimeoutFailsWithDeadlineMessage(t *testing.T) {
 	slug := buildSlug(t)
 	cleanupSlug(t, st, slug)
 
-	svc.Start(Params{
+	startErr := svc.Start(Params{
 		Slug:         slug,
 		Prompt:       "hello",
 		LogKey:       "test.build",
 		Template:     templates.Get("blank"),
 		SeedSkeleton: true,
 	})
+	if startErr != nil {
+		t.Fatalf("start: %v", startErr)
+	}
 
 	status := waitForTerminal(t, tracker, slug, 5*time.Second)
 	if status != events.StatusFailed {
@@ -941,13 +956,16 @@ func TestService_Start_EditSkipsPolishByDefault(t *testing.T) {
 	slug := buildSlug(t)
 	cleanupSlug(t, st, slug)
 
-	svc.Start(Params{
+	startErr := svc.Start(Params{
 		Slug:     slug,
 		Prompt:   "change the hero copy",
 		LogKey:   "test.edit.no_polish",
 		Template: templates.Get("blank"),
 		// SeedSkeleton omitted → this is an edit.
 	})
+	if startErr != nil {
+		t.Fatalf("start: %v", startErr)
+	}
 
 	status := waitForTerminal(t, tracker, slug, 30*time.Second)
 	if status != events.StatusCompleted {
@@ -984,12 +1002,15 @@ func TestService_Start_EditPolishesOnOptIn(t *testing.T) {
 	slug := buildSlug(t)
 	cleanupSlug(t, st, slug)
 
-	svc.Start(Params{
+	startErr := svc.Start(Params{
 		Slug:     slug,
 		Prompt:   "polish the about page",
 		LogKey:   "test.edit.opt_in_polish",
 		Template: templates.Get("blank"),
 	})
+	if startErr != nil {
+		t.Fatalf("start: %v", startErr)
+	}
 
 	status := waitForTerminal(t, tracker, slug, 30*time.Second)
 	if status != events.StatusCompleted {
@@ -1058,7 +1079,7 @@ func TestService_Start_PolishFailureNonFatal(t *testing.T) {
 	slug := buildSlug(t)
 	cleanupSlug(t, st, slug)
 
-	svc.Start(Params{
+	startErr := svc.Start(Params{
 		Slug:         slug,
 		Prompt:       "hello",
 		LogKey:       "test.build.polish_fail",
@@ -1066,6 +1087,9 @@ func TestService_Start_PolishFailureNonFatal(t *testing.T) {
 		SeedSkeleton: true,
 		OwnerID:      "tester@example.com",
 	})
+	if startErr != nil {
+		t.Fatalf("start: %v", startErr)
+	}
 
 	status := waitForTerminal(t, tracker, slug, 30*time.Second)
 	if status != events.StatusCompleted {

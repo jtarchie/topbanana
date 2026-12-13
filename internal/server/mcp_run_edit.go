@@ -79,7 +79,7 @@ func (s *Server) registerRunEdit(srv *mcp.Server) {
 		slog.Info("edit.start", "slug", in.Slug, "page", in.Page, "template", tmpl.ID, "user", user.Email, "tiers", tiers, "via", "mcp") //nolint:nilaway // see comment.
 		// contextcheck: Start intentionally runs detached under its own
 		// build-timeout context, same as the web startBuild path.
-		s.build.Start(build.Params{ //nolint:contextcheck // see comment.
+		err = s.build.Start(build.Params{ //nolint:contextcheck // see comment.
 			Slug:       in.Slug,
 			Prompt:     s.build.EditPromptWithHistory(ctx, in.Slug, prompt, in.Page),
 			LogKey:     "edit",
@@ -89,6 +89,9 @@ func (s *Server) registerRunEdit(srv *mcp.Server) {
 			Page:       in.Page,
 			Tiers:      tiers,
 		})
+		if err != nil {
+			return nil, nil, mcpPlainErr(errors.New("a build is already in progress for this site — wait for it to finish"))
+		}
 
 		st := s.waitForBuild(ctx, in.Slug, runEditWait(in.WaitSeconds))
 		res := map[string]any{

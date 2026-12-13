@@ -49,6 +49,8 @@ type DeleteAppResult struct {
 // slug lists zero files and is a no-op, which is what makes the cascade
 // retry-safe.
 func (s *Server) deleteApp(ctx context.Context, slug string) (DeleteAppResult, error) {
+	// Before the sweep, or a run or queued compile writes the old site into the slug's next owner.
+	s.build.Retire(slug)
 	paths, err := s.store.List(ctx, slug)
 	if err != nil {
 		return DeleteAppResult{}, fmt.Errorf("list files: %w", err)
