@@ -35,6 +35,13 @@ func NewSnapshot() *Snapshot {
 // the handler.
 var ErrConflict = errors.New("state: cas conflict")
 
+// MaxBytes caps a site's whole KV blob as functions write it: every /api call loads and rewrites the blob, so its size is per-request cost.
+// ponytail: whole-blob cap; store submissions as separate objects if a site legitimately needs more.
+const MaxBytes = 2 << 20
+
+// ErrTooLarge is returned when a function's write would take the blob past MaxBytes.
+var ErrTooLarge = errors.New("state: site storage full")
+
 // Store is the per-site state backend. Implementations must be safe for
 // concurrent use across slugs and serialize concurrent writes to the same
 // slug via the ETag precondition surfaced through Snapshot.

@@ -160,6 +160,14 @@ func (s *Server) invokeWithCAS(ctx context.Context, slug, name, src string, req 
 		if !snap.Dirty {
 			return resp, nil
 		}
+		// Functions only: the owner's own edits on the data page must still be able to shrink a blob that is already over.
+		body, err := json.Marshal(snap.Data)
+		if err != nil {
+			return sandbox.Response{}, fmt.Errorf("state size: %w", err)
+		}
+		if len(body) > state.MaxBytes {
+			return sandbox.Response{}, state.ErrTooLarge
+		}
 		err = s.state.Save(ctx, slug, snap)
 		if err == nil {
 			return resp, nil
@@ -397,6 +405,9 @@ func translateSandboxError(err error, slug, name string) error {
 	case errors.Is(err, sandbox.ErrResponseTooLarge):
 		slog.Warn("api.response_too_large", "slug", slug, "fn", name)
 		return echo.NewHTTPError(http.StatusInternalServerError, "function response too large")
+	case errors.Is(err, state.ErrTooLarge):
+		slog.Warn("api.state_full", "slug", slug, "fn", name)
+		return echo.NewHTTPError(http.StatusInsufficientStorage, "site storage full")
 	case errors.Is(err, state.ErrConflict):
 		slog.Warn("api.cas_exhausted", "slug", slug, "fn", name)
 		return echo.NewHTTPError(http.StatusServiceUnavailable, "state contention — retry shortly")
