@@ -182,7 +182,7 @@ func (s *accountController) logoutHandler(c *echo.Context) error {
 	if s.auth == nil {
 		return notFound()
 	}
-	s.auth.Passkey.Logout(c.Response(), c.Request())
+	s.auth.Logout(c.Response(), c.Request())
 	return c.Redirect(http.StatusSeeOther, "/login") //nolint:wrapcheck
 }
 
@@ -250,7 +250,7 @@ func (s *accountController) accountSignOutEverywhereHandler(c *echo.Context) err
 	// RevokeAllForUser drops the server-side records (and, since the cache
 	// hardening, the in-memory entries too); Logout additionally clears this
 	// browser's cookie on the response so the redirect lands on a clean slate.
-	s.auth.Passkey.Logout(c.Response(), c.Request())
+	s.auth.Logout(c.Response(), c.Request())
 	slog.Info("account.signout_all", "email", email)
 	return c.Redirect(http.StatusSeeOther, "/login") //nolint:wrapcheck
 }
@@ -308,7 +308,7 @@ func (s *accountController) accountDeleteHandler(c *echo.Context) error {
 	}
 	s.revokePendingInvitesFor(ctx, email)
 	s.registry.rebuildIndexesLogging(ctx)
-	s.auth.Passkey.Logout(c.Response(), c.Request())
+	s.auth.Logout(c.Response(), c.Request())
 
 	slog.Info("account.delete", "email", email, "apps", apps, "shared_revoked", shared)
 	return c.Redirect(http.StatusSeeOther, "/login?flash="+urlEscape("Account deleted")) //nolint:wrapcheck

@@ -33,7 +33,7 @@ func (a *Auth) SetEnrollmentCookie(w http.ResponseWriter, r *http.Request, email
 func (a *Auth) MountRoutes(mux *http.ServeMux, path string) {
 	inner := http.NewServeMux()
 	a.Passkey.MountRoutes(inner, path)
-	mux.Handle(path, a.enrollmentGate(path, inner))
+	mux.Handle(path, a.withHostCookies(a.enrollmentGate(path, inner)))
 }
 
 func (a *Auth) enrollmentGate(path string, next http.Handler) http.Handler {
