@@ -17,6 +17,7 @@ import (
 )
 
 // exportSlots bounds exports in flight across all users: each holds a zstd encoder and one file in memory for as long as the client takes to read, and the VM is 256 MB.
+// ponytail: a slot is held while the client reads, so two slow readers block every export until they finish; add a per-write deadline (http.ResponseController.SetWriteDeadline) if that bites.
 var exportSlots = make(chan struct{}, 2)
 
 // exportHandler streams a tar.zst archive of the slug's site files back to

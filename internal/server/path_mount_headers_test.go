@@ -65,6 +65,8 @@ func TestFunctionHeaders_Allowlisted(t *testing.T) {
 			"X-Injected": "1",
 			"Content-Disposition": "attachment; filename=orders.csv",
 			"Cache-Control": "public, max-age=86400",
+			"Access-Control-Allow-Origin": "*",
+			"Access-Control-Allow-Credentials": "true",
 		} };
 	};`, "text/javascript")
 	mustWrite(t, ctx, st, slug, "functions/go.js", `module.exports = function () { return response.redirect("/thanks.html"); };`, "text/javascript")
@@ -83,7 +85,7 @@ func TestFunctionHeaders_Allowlisted(t *testing.T) {
 			t.Fatalf("%q: status %d", base, res.Code)
 		}
 		hdr := res.Header()
-		for _, k := range []string{"Set-Cookie", "X-Injected", "Cross-Origin-Opener-Policy"} {
+		for _, k := range []string{"Set-Cookie", "X-Injected", "Cross-Origin-Opener-Policy", "Access-Control-Allow-Credentials"} {
 			if v := hdr.Get(k); v != "" {
 				t.Errorf("%q: function set %s: %q", base, k, v)
 			}
@@ -93,6 +95,9 @@ func TestFunctionHeaders_Allowlisted(t *testing.T) {
 		}
 		if got := hdr.Get("Cache-Control"); got != "no-store, private" {
 			t.Errorf("%q: Cache-Control = %q, want no-store kept", base, got)
+		}
+		if got := hdr.Get("Access-Control-Allow-Origin"); got != "*" {
+			t.Errorf("%q: CORS origin dropped: %q", base, got)
 		}
 		if got := hdr.Get("Content-Disposition"); got != "attachment; filename=orders.csv" {
 			t.Errorf("%q: Content-Disposition dropped: %q", base, got)

@@ -586,6 +586,11 @@ var allowedFunctionHeaders = map[string]bool{
 	"Content-Disposition": true,
 	"Content-Language":    true,
 	"Retry-After":         true,
+	// CORS, so an EnablesPublicAPI site can still be read cross-origin by browsers; never -Credentials, which would let another origin read with a visitor's cookies.
+	"Access-Control-Allow-Origin":  true,
+	"Access-Control-Allow-Methods": true,
+	"Access-Control-Allow-Headers": true,
+	"Access-Control-Max-Age":       true,
 }
 
 func writeSandboxResponse(c *echo.Context, resp sandbox.Response) error {
