@@ -178,7 +178,7 @@ func (s *Server) pathRouteHandler(c *echo.Context) error {
 func (s *Server) tokenPreviewHandler(c *echo.Context) error {
 	slug := c.Param("slug")
 	token := c.Param("token")
-	if validateSlug(slug) != nil || !s.registry.slugExists(slug) || !validPreviewToken(slug, token) {
+	if validateSlug(slug) != nil || !s.registry.slugExists(slug) || !s.validPreviewToken(c.Request().Context(), slug, token) {
 		return notFound()
 	}
 

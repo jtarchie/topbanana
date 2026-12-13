@@ -254,7 +254,7 @@ func TestPrivatePreviewMount(t *testing.T) {
 	if page.Code != http.StatusOK {
 		t.Fatalf("canvas for private site = %d, want 200", page.Code)
 	}
-	m := regexp.MustCompile(`/sp/` + slug + `/([0-9]+\.[0-9a-f]+)`).FindStringSubmatch(page.Body.String())
+	m := regexp.MustCompile(`/sp/` + slug + `/([0-9]+\.[A-Za-z0-9_-]*\.[0-9a-f]+)`).FindStringSubmatch(page.Body.String())
 	if m == nil {
 		t.Fatalf("canvas page must mount a private site at /sp with a token:\n%s", page.Body.String())
 	}
