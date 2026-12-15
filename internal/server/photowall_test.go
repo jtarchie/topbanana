@@ -458,3 +458,44 @@ func TestPhotoWall_ApproveConfirmMismatch(t *testing.T) {
 		t.Fatalf("approve with mismatched confirm = %d want 400", apRec.Code)
 	}
 }
+
+// Audit (low): /s/ is exempt from the admin origin guard, so a sibling subdomain could post into a private wall with the owner's Lax session, which is what passed the private gate.
+func TestPhotoWall_PrivatePathMountRefusesCrossOrigin(t *testing.T) {
+	st := minioStore(t)
+	ctx := context.Background()
+	snapSvc := snapshot.New(st, 0)
+	slug := "pwpriv-" + freshSlug(t)
+	cleanupSlug(t, ctx, st, snapSvc, slug)
+	writeMeta(t, ctx, st, slug, build.SiteMeta{OwnerID: testAdminUser, Template: "photowall", Private: true})
+	mustWrite(t, ctx, st, slug, "index.html", "<!DOCTYPE html><html><body><h1>wall</h1></body></html>", "text/html")
+	stateStore := state.NewMemory()
+	h, cookie := newPWServer(t, st, snapSvc, stateStore)
+
+	upload := func(hdr map[string]string) int {
+		t.Helper()
+		req := photoUploadReq(t, slug, "photo", "a.png", mustTinyPNG(t))
+		req.URL.Path = "/s/" + slug + "/_photos"
+		req.Host = "localhost"
+		req.AddCookie(cookie)
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if got := upload(map[string]string{"Origin": "http://attacker.localhost:8080", "Sec-Fetch-Site": "same-site"}); got != http.StatusForbidden {
+		t.Errorf("sibling-origin upload into a private wall: %d, want 403", got)
+	}
+	snap, err := stateStore.Load(ctx, slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(photowall.Collect(snap.Data, photowall.StatusPending)); n != 0 {
+		t.Fatalf("%d photo(s) queued by a cross-origin post", n)
+	}
+	if got := upload(map[string]string{"Origin": "http://localhost:8080", "Sec-Fetch-Site": "same-origin"}); got != http.StatusSeeOther {
+		t.Errorf("same-origin upload: %d, want 303", got)
+	}
+}
