@@ -252,3 +252,35 @@ func TestInvokeWithCAS_StatelessWithoutStore(t *testing.T) {
 		t.Fatalf("status = %d", resp.Status)
 	}
 }
+
+// countingStore counts Loads, the S3 GET plus decode the limiter is meant to shield.
+type countingStore struct {
+	state.Store
+	loads int
+}
+
+func (c *countingStore) Load(ctx context.Context, slug string) (*state.Snapshot, error) {
+	c.loads++
+	return c.Store.Load(ctx, slug) //nolint:wrapcheck
+}
+
+// Audit (low): the limiter ran inside Invoke, after the state load, so an over-limit request cost a full load before its 429.
+func TestInvokeWithCAS_RateLimitBeforeStateLoad(t *testing.T) {
+	cs := &countingStore{Store: state.NewMemory()}
+	s := &Server{sandbox: sandbox.New(sandbox.Config{RPS: 0.001, RPSBurst: 1}), state: cs}
+
+	const ok = `module.exports = function () { return response.json({ok:true}); };`
+	_, err := s.invokeWithCAS(context.Background(), "site", "fn", ok, sandbox.Request{Method: "GET"}, nil)
+	if err != nil {
+		t.Fatalf("first call: %v", err)
+	}
+	for range 5 {
+		_, err = s.invokeWithCAS(context.Background(), "site", "fn", ok, sandbox.Request{Method: "GET"}, nil)
+		if !errors.Is(err, sandbox.ErrRateLimit) {
+			t.Fatalf("over-limit call: %v, want ErrRateLimit", err)
+		}
+	}
+	if cs.loads != 1 {
+		t.Errorf("loads = %d, want 1: over-limit calls must not touch state", cs.loads)
+	}
+}

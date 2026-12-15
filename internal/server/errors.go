@@ -64,6 +64,9 @@ func (s *Server) httpErrorHandler(c *echo.Context, err error) {
 		if he.Message != "" {
 			msg = he.Message
 		}
+	} else if sc := echo.StatusCode(err); sc != 0 {
+		// Echo's own sentinels (BodyLimit's 413) are not *HTTPError and would otherwise surface as 500.
+		code, msg = sc, http.StatusText(sc)
 	}
 
 	if !wantsHTML(c) {

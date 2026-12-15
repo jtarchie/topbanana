@@ -208,8 +208,14 @@ func (s *Server) tokenPreviewHandler(c *echo.Context) error {
 // can't be inferred from the status code.
 func (s *Server) dispatchSite(c *echo.Context, slug string) error {
 	reqPath := c.Request().URL.Path
-	if s.registry.isPrivate(slug) && !s.callerCanViewPrivate(c, slug) && !previewTokenAllows(c, reqPath) {
-		return notFound()
+	if s.registry.isPrivate(slug) {
+		if !s.callerCanViewPrivate(c, slug) && !previewTokenAllows(c, reqPath) {
+			return notFound()
+		}
+		// On /s the gate above is passed by the admin session, which a sibling subdomain's POST carries too; adminOriginGuard exempts /s, so check here.
+		if c.Get(pathMountKey) != nil && !isAPISafeMethod(c.Request().Method) && !sameOriginRequest(c.Request()) {
+			return echo.NewHTTPError(http.StatusForbidden, "cross-origin request refused")
+		}
 	}
 	// Past the private gate, so naming the site on its error page leaks
 	// nothing the visitor couldn't already see.
