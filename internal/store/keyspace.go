@@ -58,8 +58,6 @@ const (
 	// them; approval Copies the bytes out to the public assets/ tree.
 	PendingDir = "_pending/"
 
-	// FunctionsDir is the in-slug directory of server-side handler source,
-	// `{slug}/functions/{name}.js`, run by /api. Proxy-blocked: it is code the
-	// owner may assume stays on the server, not an asset.
+	// FunctionsDir holds a site's server-side handler source (`{slug}/functions/{name}.js`); proxy-blocked because it is code, not an asset.
 	FunctionsDir = "functions/"
 )

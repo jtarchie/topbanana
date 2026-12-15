@@ -22,7 +22,7 @@ import (
 const cssCompileTimeout = 90 * time.Second
 
 // cssCompileMaxInputBytes bounds Tailwind's memory, which grows with unique class candidates (2 MiB of arbitrary values: ~670 MiB RSS) while a real 1 MiB site stays near its 80 MiB floor.
-//
+
 // ponytail: bounds the worst case, does not fit it in a 256 MB VM; a memory limit on the child (prlimit or a cgroup) is the real cap.
 const cssCompileMaxInputBytes = 2 << 20
 

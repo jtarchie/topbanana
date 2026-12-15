@@ -146,8 +146,7 @@ func (r *siteRegistry) indexDomains(idx map[string]string, slug string, domains 
 	}
 }
 
-// lockForInstall takes r.mu for a rebuild that began at start, or reports false (unlocked) when a later rebuild already installed.
-// The sweep ran unlocked, so a write made during it may postdate what was read; those slugs keep their live entries.
+// lockForInstall takes r.mu for a rebuild begun at start, or reports false (unlocked) when a later rebuild already installed: the sweep ran unlocked.
 func (r *siteRegistry) lockForInstall(start uint64, slugs map[string]bool, owners map[string]string, collabs map[string][]string) bool {
 	if r.afterScan != nil {
 		r.afterScan()
