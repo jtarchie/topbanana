@@ -661,7 +661,7 @@ const (
 )
 
 func (s *Server) registerHandler(c *echo.Context) error {
-	if !s.st.registerLimiter.Allow(c.RealIP()) {
+	if !s.st.registerLimiter.Allow(ratelimit.ClientKey(c.RealIP())) {
 		return mcpRespJSON(c, http.StatusTooManyRequests, map[string]string{
 			"error":             "temporarily_unavailable",
 			"error_description": "too many registration attempts — please retry shortly",

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"html"
 	"mime/multipart"
 	"net/http"
@@ -668,5 +669,34 @@ func TestMCPAuthCode_RefusedAfterGenerationRotates(t *testing.T) {
 	setGeneration("gen-2", nil)
 	if got := redeem(code); got != http.StatusBadRequest {
 		t.Fatalf("redemption after the generation rotated = %d, want 400", got)
+	}
+}
+
+// Audit: every address got its own burst, so one IPv6 /64 meant unlimited registrations.
+func TestMCPRegisterHandler_RateLimitsAnIPv6Prefix(t *testing.T) {
+	s := newOAuthTestServer(t)
+	e := echo.New()
+	s.Mount(e)
+	post := func(remote string) int {
+		req := httptest.NewRequest(http.MethodPost, "/oauth/register", strings.NewReader(`{"redirect_uris":["https://cb.example/done"]}`))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		req.RemoteAddr = remote
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for i := 1; i <= 5; i++ {
+		if code := post(fmt.Sprintf("[2001:db8::%x]:4000", i)); code != http.StatusCreated {
+			t.Fatalf("registration %d = %d, want 201", i, code)
+		}
+	}
+	if code := post("[2001:db8::beef]:4000"); code != http.StatusTooManyRequests {
+		t.Errorf("sixth address in the same /64 = %d, want 429", code)
+	}
+	if code := post("[2001:db8:0:1::1]:4000"); code != http.StatusCreated {
+		t.Errorf("another /64 = %d, want 201", code)
+	}
+	if code := post("192.0.2.7:4000"); code != http.StatusCreated {
+		t.Errorf("an IPv4 client = %d, want 201", code)
 	}
 }
