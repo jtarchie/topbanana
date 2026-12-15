@@ -123,7 +123,7 @@ func (s *Store) Write(ctx context.Context, slug, path, content, contentType stri
 	// alt-text with em-dashes or non-Latin characters) round-trips safely.
 	encoded := encodeMetadata(metadata)
 
-	body, err := s.encodeBody(key, content, contentType)
+	body, err := s.encodeBody(key, path, content, contentType)
 	if err != nil {
 		return err
 	}
@@ -167,7 +167,7 @@ func (s *Store) WriteConditional(
 	if contentType == "" {
 		contentType = DefaultContentType
 	}
-	body, err := s.encodeBody(key, content, contentType)
+	body, err := s.encodeBody(key, path, content, contentType)
 	if err != nil {
 		return "", err
 	}
@@ -216,8 +216,12 @@ func (s *Store) ReadFresh(ctx context.Context, slug, path string) (*S3Object, er
 // because callers (proxy, agent, MCP, lint) consume the decompressed form via
 // Read — the stored representation is an implementation detail of this
 // package, not part of the external object contract.
-func (s *Store) encodeBody(key, content, contentType string) (string, error) {
-	if !isCompressibleContentType(contentType) {
+//
+// StateDir is the exception: internal/state reads and writes its blob with
+// its own S3 client and no decoding, so a copy through here (snapshot
+// restore, remix) must land in the format that reader expects.
+func (s *Store) encodeBody(key, path, content, contentType string) (string, error) {
+	if !isCompressibleContentType(contentType) || strings.HasPrefix(path, StateDir) {
 		return content, nil
 	}
 	compressed, err := compressutil.Compress([]byte(content))

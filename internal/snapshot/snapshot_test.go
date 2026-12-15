@@ -260,3 +260,39 @@ func TestRetentionTrim(t *testing.T) {
 		t.Fatalf("retention: got %d snapshots after 4 creates with keep=2, want 2", len(listed))
 	}
 }
+
+// TestRestoreKeepsStateBlobRaw: internal/state reads `_state/data.json` with a
+// bare GET and json.Unmarshal, so a restore that writes it back compressed
+// leaves the site's /data and /api answering 500 until someone deletes it.
+func TestRestoreKeepsStateBlobRaw(t *testing.T) {
+	s := storetest.New(t, 0)
+	ctx := context.Background()
+	slug := freshSlug(t)
+	svc := snapshot.New(s, 0)
+	cleanupSlug(t, ctx, s, svc, slug)
+
+	mustWrite(t, ctx, s, slug, "index.html", "<html></html>", "text/html")
+	const blob = `{"signatures":[{"name":"a"}]}`
+	key := slug + "/" + store.StateDir + "data.json"
+	err := s.WriteRaw(ctx, key, blob, "application/json", nil) // as state.S3Store.Save does
+	if err != nil {
+		t.Fatalf("seed state: %v", err)
+	}
+
+	snap, err := svc.Create(ctx, slug, "manual")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	err = svc.Restore(ctx, slug, snap.Key)
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+
+	got, err := s.ReadRaw(ctx, key)
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	if got.Content != blob {
+		t.Fatalf("state blob after restore = %x, want the raw JSON %q", got.Content[:min(8, len(got.Content))], blob)
+	}
+}
