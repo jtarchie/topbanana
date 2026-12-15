@@ -29,7 +29,7 @@ func TestNotice_OnlySignedRedirectsRender(t *testing.T) {
 	}
 
 	loc := do(http.MethodPost, "/act").Header().Get("Location")
-	want := "/inbox/x?flash=Deleted+1&nsig=" + noticeMAC("Deleted 1", "") + "#mail-heading"
+	want := "/inbox/x?flash=Deleted+1&nsig=" + noticeMAC("/inbox/x", "", "Deleted 1", "") + "#mail-heading"
 	if loc != want {
 		t.Fatalf("signed redirect = %q, want %q", loc, want)
 	}
@@ -37,13 +37,13 @@ func TestNotice_OnlySignedRedirectsRender(t *testing.T) {
 	for target, shown := range map[string]string{
 		followed:                   "Deleted 1",
 		"/inbox/x?flash=Deleted+1": "",
-		"/inbox/x?flash=Send+me+money&nsig=" + noticeMAC("Deleted 1", ""): "",
+		"/inbox/x?flash=Send+me+money&nsig=" + noticeMAC("/inbox/x", "", "Deleted 1", ""): "",
 	} {
 		if got := do(http.MethodGet, target).Body.String(); got != shown {
 			t.Errorf("GET %s rendered %q, want %q", target, got, shown)
 		}
 	}
-	if _, ok := signNoticeURL("https://evil.example/?flash=hi"); ok {
+	if _, ok := signNoticeURL("https://evil.example/?flash=hi", ""); ok {
 		t.Error("signed a notice for another origin")
 	}
 }

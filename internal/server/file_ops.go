@@ -150,11 +150,21 @@ func fileOpsNextURL(c *echo.Context, slug, flash string) string {
 	}
 	for _, prefix := range allowed {
 		if next == prefix || strings.HasPrefix(next, prefix+"?") || strings.HasPrefix(next, prefix+"/") {
+			u, err := url.Parse(next)
+			if err != nil {
+				return fallback
+			}
+			// Only this handler's notice may be signed on the way out: a caller's own flash= would ride along and get vouched for.
+			q := u.Query()
+			q.Del("flash")
+			q.Del("error")
+			q.Del(noticeSigParam)
+			u.RawQuery = q.Encode()
 			sep := "?"
-			if strings.Contains(next, "?") {
+			if u.RawQuery != "" {
 				sep = "&"
 			}
-			return next + sep + "flash=" + urlEscape(flash)
+			return u.String() + sep + "flash=" + urlEscape(flash)
 		}
 	}
 	return fallback

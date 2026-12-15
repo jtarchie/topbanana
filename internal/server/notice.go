@@ -28,9 +28,10 @@ import (
 
 const noticeSigParam = "nsig"
 
-func noticeMAC(flash, errMsg string) string {
+// noticeMAC binds the text to the page and the signed-in user, so a notice minted on one page, or by one user, prints nowhere else.
+func noticeMAC(page, who, flash, errMsg string) string {
 	mac := hmac.New(sha256.New, previewTokenKey)
-	mac.Write([]byte("notice\x00" + flash + "\x00" + errMsg))
+	mac.Write([]byte("notice\x00" + page + "\x00" + who + "\x00" + flash + "\x00" + errMsg))
 	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
 
@@ -42,7 +43,7 @@ func signNotices() echo.MiddlewareFunc {
 			if err == nil {
 				resp.Before(func() {
 					h := resp.Header()
-					if signed, ok := signNoticeURL(h.Get("Location")); ok {
+					if signed, ok := signNoticeURL(h.Get("Location"), noticeWho(c)); ok {
 						h.Set("Location", signed)
 					}
 				})
@@ -55,7 +56,7 @@ func signNotices() echo.MiddlewareFunc {
 // signNoticeURL inserts the signature ahead of any #fragment. The query is
 // appended to as a string, not re-encoded, so the rest of the URL is
 // byte-for-byte what the handler wrote.
-func signNoticeURL(loc string) (string, bool) {
+func signNoticeURL(loc, who string) (string, bool) {
 	if !strings.Contains(loc, "flash=") && !strings.Contains(loc, "error=") {
 		return "", false
 	}
@@ -68,7 +69,7 @@ func signNoticeURL(loc string) (string, bool) {
 		return "", false
 	}
 	base, frag, hasFrag := strings.Cut(loc, "#")
-	base += "&" + noticeSigParam + "=" + noticeMAC(q.Get("flash"), q.Get("error"))
+	base += "&" + noticeSigParam + "=" + noticeMAC(u.Path, who, q.Get("flash"), q.Get("error"))
 	if hasFrag {
 		base += "#" + frag
 	}
@@ -82,10 +83,18 @@ func notice(c *echo.Context) (flash, errMsg string) {
 	if flash == "" && errMsg == "" {
 		return "", ""
 	}
-	if !hmac.Equal([]byte(c.QueryParam(noticeSigParam)), []byte(noticeMAC(flash, errMsg))) {
+	if !hmac.Equal([]byte(c.QueryParam(noticeSigParam)), []byte(noticeMAC(c.Request().URL.Path, noticeWho(c), flash, errMsg))) {
 		return "", ""
 	}
 	return flash, errMsg
+}
+
+// noticeWho is the signed-in user requireUser set, or "" on an anonymous page.
+func noticeWho(c *echo.Context) string {
+	if u := userFromContext(c); u != nil {
+		return u.Email
+	}
+	return ""
 }
 
 // flashNotice is notice for the pages that have no error banner.
