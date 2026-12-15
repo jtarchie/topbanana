@@ -1,6 +1,7 @@
 package photowall
 
 import (
+	"net/netip"
 	"sync"
 	"time"
 
@@ -71,4 +72,20 @@ func (l *Limiter) Allow(key string) bool {
 	}
 	e.lastUsed = now
 	return e.limiter.Allow()
+}
+
+// ClientKey is the client half of a bucket key: an IPv6 client is keyed on its
+// /64 so one allocation cannot mint a bucket per address; IPv4 (mapped or not)
+// on the address. The same rule as auth/internal/ratelimit.ClientKey, which
+// this package cannot import.
+func ClientKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap().WithZone("")
+	if addr.Is4() {
+		return addr.String()
+	}
+	return netip.PrefixFrom(addr, 64).Masked().String()
 }
