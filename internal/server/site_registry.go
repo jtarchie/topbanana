@@ -113,30 +113,11 @@ func (r *siteRegistry) rebuildIndexes(ctx context.Context) error {
 		if meta.MailEnabled {
 			mails[slug] = meta.MailTTL()
 		}
-		for _, d := range meta.Domains {
-			d = canonicalHost(d)
-			if r.platform != "" && (d == r.platform || strings.HasSuffix(d, "."+r.platform)) {
-				slog.Warn("site_index.platform_overlap", "domain", d, "slug", slug)
-				continue
-			}
-			if existing, dup := idx[d]; dup && existing != slug {
-				slog.Warn("site_index.duplicate", "domain", d, "kept", existing, "dropped", slug)
-				continue
-			}
-			idx[d] = slug
-		}
+		r.indexDomains(idx, slug, meta.Domains)
 	}
-	if r.afterScan != nil {
-		r.afterScan()
-	}
-	r.mu.Lock()
-	// The sweep ran unlocked: a rebuild begun later already holds newer state, and a write made mid-sweep may postdate what was read.
-	if start < r.installed {
-		r.mu.Unlock()
+	if !r.lockForInstall(start, slugs, owners, collabs) {
 		return nil
 	}
-	r.overlayTouched(start, slugs, owners, collabs)
-	r.installed = start
 	r.domainIndex = idx
 	r.slugIndex = slugs
 	r.ownerIndex = owners
@@ -147,6 +128,38 @@ func (r *siteRegistry) rebuildIndexes(ctx context.Context) error {
 	r.mu.Unlock()
 	slog.Info("site_index.rebuilt", "domains", len(idx), "slugs", len(slugs), "owners", len(owners), "shared", len(collabs), "private", len(privates))
 	return nil
+}
+
+// indexDomains adds slug's custom domains to idx, skipping any that overlap the platform or an earlier slug's claim.
+func (r *siteRegistry) indexDomains(idx map[string]string, slug string, domains []string) {
+	for _, d := range domains {
+		d = canonicalHost(d)
+		if r.platform != "" && (d == r.platform || strings.HasSuffix(d, "."+r.platform)) {
+			slog.Warn("site_index.platform_overlap", "domain", d, "slug", slug)
+			continue
+		}
+		if existing, dup := idx[d]; dup && existing != slug {
+			slog.Warn("site_index.duplicate", "domain", d, "kept", existing, "dropped", slug)
+			continue
+		}
+		idx[d] = slug
+	}
+}
+
+// lockForInstall takes r.mu for a rebuild that began at start, or reports false (unlocked) when a later rebuild already installed.
+// The sweep ran unlocked, so a write made during it may postdate what was read; those slugs keep their live entries.
+func (r *siteRegistry) lockForInstall(start uint64, slugs map[string]bool, owners map[string]string, collabs map[string][]string) bool {
+	if r.afterScan != nil {
+		r.afterScan()
+	}
+	r.mu.Lock()
+	if start < r.installed {
+		r.mu.Unlock()
+		return false
+	}
+	r.overlayTouched(start, slugs, owners, collabs)
+	r.installed = start
+	return true
 }
 
 // overlayTouched keeps what setOwner, setCollaborators and markSlug wrote after the rebuild began, and forgets older writes, which the sweep saw. Caller holds r.mu.
