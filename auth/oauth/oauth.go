@@ -46,6 +46,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v5"
+	"github.com/labstack/echo/v5/middleware"
 
 	"github.com/jtarchie/topbanana/auth"
 	"github.com/jtarchie/topbanana/auth/blob"
@@ -519,7 +520,7 @@ func (s *Server) Mount(e *echo.Echo) {
 	e.GET("/.well-known/oauth-protected-resource/mcp", s.protectedResourceHandler)
 	e.GET("/.well-known/oauth-protected-resource", s.protectedResourceHandler)
 	e.GET("/.well-known/oauth-authorization-server", s.authServerMetadataHandler)
-	e.POST("/oauth/register", s.registerHandler)
+	e.POST("/oauth/register", s.registerHandler, middleware.BodyLimit(registerBodyLimit))
 	e.GET("/oauth/authorize", s.authorizeHandler)
 	e.POST("/oauth/authorize", s.consentHandler)
 	e.POST("/oauth/token", s.tokenHandler)
@@ -615,6 +616,14 @@ func supportedGrantTypes() []string {
 
 // --- dynamic client registration (RFC 7591, minimal) ------------------------
 
+// Registration is anonymous and stored, so its size is ours to bound: a real
+// client sends a name and a loopback callback or two.
+const (
+	registerBodyLimit   = 16 << 10
+	maxClientNameBytes  = 256
+	maxRedirectURIBytes = 2048
+)
+
 func (s *Server) registerHandler(c *echo.Context) error {
 	if !s.st.registerLimiter.Allow(c.RealIP()) {
 		return mcpRespJSON(c, http.StatusTooManyRequests, map[string]string{
@@ -632,6 +641,14 @@ func (s *Server) registerHandler(c *echo.Context) error {
 	}
 	if len(req.RedirectURIs) == 0 {
 		return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_redirect_uri"})
+	}
+	if len(req.ClientName) > maxClientNameBytes {
+		return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_client_metadata"})
+	}
+	for _, u := range req.RedirectURIs {
+		if len(u) > maxRedirectURIBytes {
+			return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_redirect_uri"})
+		}
 	}
 	clientID, err := s.st.registerClient(c.Request().Context(), req.RedirectURIs, req.ClientName)
 	if err != nil {

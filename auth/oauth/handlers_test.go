@@ -551,3 +551,37 @@ func TestMCPAuthorize_NoCodeWithoutConsent(t *testing.T) {
 		t.Errorf("genuine approval = %d, want 303 (%s)", rec.Code, rec.Body.String())
 	}
 }
+
+// Audit: an anonymous 60 MB registration returned 201 and was stored verbatim.
+func TestMCPRegisterHandler_BoundsTheMetadata(t *testing.T) {
+	s := newOAuthTestServer(t)
+	e := echo.New()
+	s.Mount(e)
+	post := func(name, uri string) int {
+		body, _ := json.Marshal(map[string]any{"redirect_uris": []string{uri}, "client_name": name})
+		req := httptest.NewRequest(http.MethodPost, "/oauth/register", strings.NewReader(string(body)))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := post(strings.Repeat("n", 1<<20), "https://cb.example/done"); code == http.StatusCreated {
+		t.Errorf("1 MiB body registered")
+	}
+	if code := post(strings.Repeat("n", 1000), "https://cb.example/done"); code != http.StatusBadRequest {
+		t.Errorf("1000-byte client_name = %d, want 400", code)
+	}
+	if code := post("ok", "https://cb.example/"+strings.Repeat("p", 4000)); code != http.StatusBadRequest {
+		t.Errorf("4 KB redirect_uri = %d, want 400", code)
+	}
+	keys, err := s.st.store.List(context.Background(), s.st.clientsPrefix())
+	if err != nil {
+		t.Fatalf("list registrations: %v", err)
+	}
+	if len(keys) != 0 {
+		t.Fatalf("stored %d oversized registrations, want 0", len(keys))
+	}
+	if code := post("Claude Code", "http://localhost:5555/callback"); code != http.StatusCreated {
+		t.Fatalf("ordinary registration = %d, want 201", code)
+	}
+}
