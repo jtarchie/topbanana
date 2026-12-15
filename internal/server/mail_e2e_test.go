@@ -223,12 +223,7 @@ func TestMCP_MailTools(t *testing.T) {
 	slug := freshSlug(t)
 	const owner = "mail-mcp@example.com"
 	ms := mail.New(st, mail.Options{Prefix: store.MailPrefix + storetest.FreshSlug(t, "mailmcp") + "/"})
-	srv, authBlobs, _ := buildMCPTestServer(t, st, slug, owner, func(d *server.Deps) { d.Mail = ms })
-	seedUser(t, authBlobs, owner)
-	seedUser(t, authBlobs, "mail-mcp-other@example.com")
-	session := connectMCP(t, srv, owner)
-	other := connectMCP(t, srv, "mail-mcp-other@example.com")
-
+	// Seeded before boot: once the server wires its route check, Deliver drops mail for a site with mail off.
 	err := ms.Deliver(context.Background(), []mailstore.Message{{
 		Tenant: slug, Inbox: "hello", Domain: slug + ".localhost", ReceivedAt: time.Now(),
 		From: "x@sender.test", Subject: "Confirm your email", Raw: []byte("Subject: Confirm your email\r\n\r\nclick https://x.test/c"),
@@ -236,6 +231,11 @@ func TestMCP_MailTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	srv, authBlobs, _ := buildMCPTestServer(t, st, slug, owner, func(d *server.Deps) { d.Mail = ms })
+	seedUser(t, authBlobs, owner)
+	seedUser(t, authBlobs, "mail-mcp-other@example.com")
+	session := connectMCP(t, srv, owner)
+	other := connectMCP(t, srv, "mail-mcp-other@example.com")
 	list, _ := ms.List(context.Background(), slug, "", 1)
 
 	if res := callTool(t, other, "list_mail", map[string]any{"slug": slug}); !res.IsError {
