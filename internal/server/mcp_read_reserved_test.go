@@ -25,7 +25,7 @@ func TestMCP_ReadFileRefusesReservedPaths(t *testing.T) {
 		t.Fatalf("configure_site: %s", toolText(res))
 	}
 
-	for _, p := range []string{".topbanana.json", ".bloomhollow.json", ".buildabear.json", "_state/data.json"} {
+	for _, p := range []string{".topbanana.json", ".bloomhollow.json", ".buildabear.json", "_state/data.json", "./.topbanana.json", "a/../.topbanana.json", "/.topbanana.json", "functions/../.topbanana.json"} {
 		res := callTool(t, session, "read_file", map[string]any{"slug": slug, "path": p})
 		if !res.IsError || strings.Contains(toolText(res), secret) {
 			t.Errorf("read_file %s = %s, want a refusal", p, toolText(res))
