@@ -251,7 +251,11 @@ func (s *Store) ReadFresh(ctx context.Context, slug, path string) (*S3Object, er
 // its own S3 client and no decoding, so a copy through here (snapshot
 // restore, remix) must land in the format that reader expects.
 func (s *Store) encodeBody(key, path, content, contentType string) (string, error) {
-	if !isCompressibleContentType(contentType) || strings.HasPrefix(path, StateDir) {
+	if strings.HasPrefix(path, StateDir) {
+		return content, nil
+	}
+	// Read decodes anything with the zstd magic, so a raw body that starts with it (an uploaded or imported frame) is wrapped too: Read then returns the frame, never its inflation.
+	if !isCompressibleContentType(contentType) && !compressutil.HasMagic([]byte(content)) {
 		return content, nil
 	}
 	compressed, err := compressutil.Compress([]byte(content))

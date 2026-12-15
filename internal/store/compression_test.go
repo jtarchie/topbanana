@@ -158,3 +158,28 @@ func TestReadCapsPlantedZstd(t *testing.T) {
 		t.Fatalf("Read of a %d-byte frame: err=%v, decoded %d bytes; want ErrTooLarge", len(bomb), err, n)
 	}
 }
+
+// TestWriteWrapsRawZstdBody: a non-compressible upload whose bytes are a zstd frame reads back as those bytes, not inflated.
+func TestWriteWrapsRawZstdBody(t *testing.T) {
+	s := storetest.New(t, 0)
+	ctx := context.Background()
+	slug := "zstd-wrap-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	t.Cleanup(func() { _ = s.Delete(ctx, slug, "boom.png") })
+
+	frame, err := compressutil.Compress(make([]byte, 1<<20))
+	if err != nil {
+		t.Fatalf("compress: %v", err)
+	}
+	err = s.Write(ctx, slug, "boom.png", string(frame), "image/png", nil)
+	if err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	obj, err := s.Read(ctx, slug, "boom.png")
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if obj.Content != string(frame) {
+		t.Fatalf("read %d bytes, want the %d-byte frame as written", len(obj.Content), len(frame))
+	}
+}
