@@ -17,6 +17,7 @@ import (
 	"github.com/jtarchie/topbanana/internal/build"
 	"github.com/jtarchie/topbanana/internal/events"
 	"github.com/jtarchie/topbanana/internal/photowall"
+	"github.com/jtarchie/topbanana/internal/sandbox"
 	"github.com/jtarchie/topbanana/internal/server"
 	"github.com/jtarchie/topbanana/internal/snapshot"
 	"github.com/jtarchie/topbanana/internal/state"
@@ -543,5 +544,60 @@ func TestPhotoWall_OversizedUploadStopsReading(t *testing.T) {
 	}
 	if code, _ := send(5<<20 - 200); code != http.StatusSeeOther {
 		t.Errorf("photo just under the cap: %d, want 303", code)
+	}
+}
+
+// Audit (needs validation): a function's kv.put can forge a photo:<id> row, and an import can plant any bytes under _pending/, so the admin-origin preview served tenant HTML as text/html.
+func TestPhotoWall_PendingPreviewServesOnlyImages(t *testing.T) {
+	st := minioStore(t)
+	ctx := context.Background()
+	snapSvc := snapshot.New(st, 0)
+	slug := "pwforge-" + freshSlug(t)
+	cleanupSlug(t, ctx, st, snapSvc, slug)
+	seedPhotoWallSite(t, ctx, st, slug, "photowall")
+	// What a hand-made import archive writes: portable.Import drops only the sidecar and _state/.
+	mustWrite(t, ctx, st, slug, "_pending/00000042.html", "<script>fetch('/admin/users')</script>", "text/html")
+	stateStore := state.NewMemory()
+
+	snap, err := stateStore.Load(ctx, slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = sandbox.New(sandbox.Config{}).Invoke(ctx, slug, sandbox.InvokeRequest{
+		Name:     "forge",
+		Source:   `module.exports = function () { kv.put("photo:00000042", {id: "00000042", status: "pending", ext: ".html", ts: 1}); return response.text("ok"); };`,
+		Snapshot: snap,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = stateStore.Save(ctx, slug, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, cookie := newPWServer(t, st, snapSvc, stateStore)
+
+	req := httptest.NewRequest(http.MethodGet, "/photos/"+slug+"/pending/00000042", nil)
+	req.Host = "localhost"
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code == http.StatusOK {
+		t.Fatalf("forged row served %q on the admin origin", rec.Header().Get("Content-Type"))
+	}
+
+	// A real upload still previews, with nosniff.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, photoUploadReq(t, slug, "photo", "a.png", mustTinyPNG(t)))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("upload: %d", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/photos/"+slug+"/pending/"+photowall.FormatID(1), nil)
+	req.Host = "localhost"
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("real pending photo: %d %v", rec.Code, rec.Header())
 	}
 }

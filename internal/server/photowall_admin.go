@@ -123,8 +123,9 @@ func (s *photowallController) photoPendingPreviewHandler(c *echo.Context) error 
 	if err != nil {
 		return httpErr(http.StatusInternalServerError, "state load", err)
 	}
+	// The row is tenant-forgeable (a function's kv.put shares this keyspace) and an import can plant any bytes under _pending/, so serve only what an upload could have stored: an allowlisted image whose type agrees with its extension.
 	p, ok := loadPhotoRow(snap.Data, id)
-	if !ok || p.Status != photowall.StatusPending {
+	if !ok || p.Status != photowall.StatusPending || !photowall.AllowedExt(p.Ext) {
 		return notFound()
 	}
 
@@ -132,10 +133,11 @@ func (s *photowallController) photoPendingPreviewHandler(c *echo.Context) error 
 	if err != nil {
 		return httpErr(http.StatusInternalServerError, "read photo", err)
 	}
-	if obj.Content == "" {
+	if ext, ok := photowall.ExtForContentType(obj.ContentType); obj.Content == "" || !ok || ext != p.Ext {
 		return notFound()
 	}
 	c.Response().Header().Set("Cache-Control", "no-store, private")
+	c.Response().Header().Set("X-Content-Type-Options", "nosniff")
 	return c.Blob(http.StatusOK, obj.ContentType, []byte(obj.Content)) //nolint:wrapcheck
 }
 
