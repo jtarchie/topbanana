@@ -131,6 +131,7 @@ func (m *Manager) Invoke(ctx context.Context, slug string, in InvokeRequest) (Re
 		return Response{}, fmt.Errorf("%w: %s", ErrCompile, err.Error())
 	}
 
+	// ponytail: no heap cap; goja has no memory limit and Interrupt is not seen inside a native builtin ("x".repeat(1<<28) allocates 256 MiB over ~2s against the 250ms budget, and a larger count can OOM the process). Upgrade: run functions in a memory-capped worker process (or a runtime with a heap limit) and kill it on overrun.
 	vm := goja.New()
 	vm.SetMaxCallStackSize(defaultMaxCallStack)
 
