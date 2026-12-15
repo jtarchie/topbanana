@@ -74,6 +74,12 @@ type S3Object struct {
 
 const DefaultContentType = "text/html; charset=utf-8"
 
+// maxDecodedBytes caps what Read will inflate one stored object to. It mirrors
+// portable.MaxExtractedBytes (which store cannot import): an import bounds only
+// the archive total, so a single legitimate file can be that large, and every
+// other writer (uploads, MCP, state) is far below it.
+const maxDecodedBytes = 100 << 20
+
 // isCompressibleContentType reports whether a written object should be
 // zstd-compressed at rest. The allowlist covers everything text-y the platform
 // stores (HTML pages, the compiled app.css, JSON sidecars, inline JS for MCP
@@ -310,8 +316,10 @@ func (s *Store) Read(ctx context.Context, slug, path string) (*S3Object, error) 
 	// Sniff zstd magic and decompress. Pre-compression objects (raw HTML, CSS,
 	// JSON written before this package learned to compress) pass through
 	// unchanged. No metadata flag needed because the magic bytes don't collide
-	// with anything the platform stores in plaintext.
-	payload, err := compressutil.MaybeDecompress(raw.body)
+	// with anything the platform stores in plaintext. The same lack of a flag
+	// means a planted frame (an imported .png whose bytes are zstd) decodes
+	// too, and this read can be anonymous, hence the cap.
+	payload, err := compressutil.MaybeDecompress(raw.body, maxDecodedBytes)
 	if err != nil {
 		return nil, fmt.Errorf("failed to decompress object %s/%s: %w", slug, path, err)
 	}

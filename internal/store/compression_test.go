@@ -2,11 +2,13 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jtarchie/topbanana/internal/compressutil"
 	"github.com/jtarchie/topbanana/internal/storetest"
 )
 
@@ -125,5 +127,34 @@ func TestReadDecodesLegacyUncompressed(t *testing.T) {
 	}
 	if got.Content != plain {
 		t.Errorf("legacy read mismatch: got %q want %q", got.Content, plain)
+	}
+}
+
+// TestReadCapsPlantedZstd: Read decodes anything starting with the zstd magic,
+// so a frame stored under a type Write never compresses (an imported .png) is
+// still inflated on a cache miss. That read can be an anonymous GET, so it
+// must refuse past the cap instead of materialising the payload.
+func TestReadCapsPlantedZstd(t *testing.T) {
+	s := storetest.New(t, 0)
+	ctx := context.Background()
+	slug := "zstd-bomb-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	t.Cleanup(func() { _ = s.Delete(ctx, slug, "boom.png") })
+
+	bomb, err := compressutil.Compress(make([]byte, 101<<20))
+	if err != nil {
+		t.Fatalf("compress: %v", err)
+	}
+	err = s.WriteRaw(ctx, slug+"/boom.png", string(bomb), "image/png", nil)
+	if err != nil {
+		t.Fatalf("plant: %v", err)
+	}
+
+	obj, err := s.Read(ctx, slug, "boom.png")
+	if !errors.Is(err, compressutil.ErrTooLarge) {
+		n := 0
+		if obj != nil {
+			n = len(obj.Content)
+		}
+		t.Fatalf("Read of a %d-byte frame: err=%v, decoded %d bytes; want ErrTooLarge", len(bomb), err, n)
 	}
 }
