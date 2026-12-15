@@ -153,8 +153,14 @@ func (s *Server) photoUploadHandler(c *echo.Context, slug string, epoch uint64) 
 // smuggle past; SVG is excluded, unlike the admin asset allowlist, since a
 // photo wall takes photographs. Returns an echo.HTTPError ready to surface.
 func readUploadedPhoto(c *echo.Context) (body []byte, contentType, ext string, err error) {
+	// Bound the wire read before the multipart parse: FormFile otherwise reads the whole anonymous body, spooling past 32 MiB to disk, before the size check below runs. 64 KiB covers the multipart framing.
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, maxUploadBytes+64<<10)
 	header, err := c.FormFile("photo")
 	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return nil, "", "", echo.NewHTTPError(http.StatusRequestEntityTooLarge, fmt.Sprintf("photo exceeds %d bytes", maxUploadBytes))
+		}
 		return nil, "", "", echo.NewHTTPError(http.StatusBadRequest, "a photo file is required")
 	}
 	if header.Size > maxUploadBytes {

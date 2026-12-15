@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -497,5 +498,50 @@ func TestPhotoWall_PrivatePathMountRefusesCrossOrigin(t *testing.T) {
 	}
 	if got := upload(map[string]string{"Origin": "http://localhost:8080", "Sec-Fetch-Site": "same-origin"}); got != http.StatusSeeOther {
 		t.Errorf("same-origin upload: %d, want 303", got)
+	}
+}
+
+// countingReader counts what the server pulled off the wire.
+type countingReader struct {
+	r interface{ Read([]byte) (int, error) }
+	n int
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += n
+	return n, err //nolint:wrapcheck
+}
+
+// Audit candidate: the anonymous upload parsed the whole multipart body (spooling past 32 MiB to disk) before the 5 MiB check refused it.
+func TestPhotoWall_OversizedUploadStopsReading(t *testing.T) {
+	st := minioStore(t)
+	ctx := context.Background()
+	snapSvc := snapshot.New(st, 0)
+	slug := "pwbig-" + freshSlug(t)
+	cleanupSlug(t, ctx, st, snapSvc, slug)
+	seedPhotoWallSite(t, ctx, st, slug, "photowall")
+	h, _ := newPWServer(t, st, snapSvc, state.NewMemory())
+
+	send := func(size int) (int, int) {
+		t.Helper()
+		req := photoUploadReq(t, slug, "photo", "a.png", append(mustTinyPNG(t), make([]byte, size)...))
+		cr := &countingReader{r: req.Body}
+		req.Body = io.NopCloser(cr)
+		req.ContentLength = -1
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code, cr.n
+	}
+
+	code, read := send(40 << 20)
+	if code != http.StatusRequestEntityTooLarge {
+		t.Errorf("40 MiB upload: %d, want 413", code)
+	}
+	if read > 6<<20 {
+		t.Errorf("server read %d bytes of a 40 MiB upload before refusing it", read)
+	}
+	if code, _ := send(5<<20 - 200); code != http.StatusSeeOther {
+		t.Errorf("photo just under the cap: %d, want 303", code)
 	}
 }
