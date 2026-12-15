@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v5"
+	"github.com/labstack/echo/v5/middleware"
 
 	"github.com/jtarchie/topbanana/internal/build"
 	"github.com/jtarchie/topbanana/internal/events"
@@ -29,7 +30,8 @@ type functionsController struct{ *Server }
 
 func (s *functionsController) register(g *echo.Group, owns echo.MiddlewareFunc) {
 	g.GET("/edit/:slug/function/:name", s.functionEditHandler, owns)
-	g.POST("/functions/:slug/:name/test", s.functionTestHandler, owns)
+	// Twice the /api cap: the test body arrives as a JSON string, and escaping inflates it.
+	g.POST("/functions/:slug/:name/test", s.functionTestHandler, owns, middleware.BodyLimit(2*maxAPIBodyBytes))
 }
 
 // maxCASRetries caps the number of times we'll re-run a handler after an
@@ -507,15 +509,7 @@ func (s *functionsController) functionTestHandler(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 
-	var in functionTestRequest
-	err = c.Bind(&in)
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, "invalid test request: "+err.Error())
-	}
-	if in.Method == "" {
-		in.Method = http.MethodGet
-	}
-
+	// Look the function up first: the cheap refusal comes before decoding the body.
 	ctx := c.Request().Context()
 	src, err := s.loadFunctionSource(ctx, slug, name)
 	if err != nil {
@@ -523,6 +517,15 @@ func (s *functionsController) functionTestHandler(c *echo.Context) error {
 			return notFound()
 		}
 		return httpErr(http.StatusInternalServerError, "load function", err)
+	}
+
+	var in functionTestRequest
+	err = c.Bind(&in)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid test request: "+err.Error())
+	}
+	if in.Method == "" {
+		in.Method = http.MethodGet
 	}
 
 	req := sandbox.Request{
