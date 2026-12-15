@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -23,6 +24,11 @@ import (
 type Store struct {
 	backend objectBackend
 	cache   *arc.ARCCache[string, *S3Object]
+	// cacheMu and cacheGen order a Read's fill against every write and
+	// eviction: a GET that started before one of those must not cache what it
+	// fetched, or a stale sidecar outlives the write that replaced it.
+	cacheMu  sync.Mutex
+	cacheGen uint64
 }
 
 // New returns a Store backed by a real S3 bucket via client.
@@ -74,6 +80,12 @@ type S3Object struct {
 
 const DefaultContentType = "text/html; charset=utf-8"
 
+// maxDecodedBytes caps what Read will inflate one stored object to. It mirrors
+// portable.MaxExtractedBytes (which store cannot import): an import bounds only
+// the archive total, so a single legitimate file can be that large, and every
+// other writer (uploads, MCP, state) is far below it.
+const maxDecodedBytes = 100 << 20
+
 // isCompressibleContentType reports whether a written object should be
 // zstd-compressed at rest. The allowlist covers everything text-y the platform
 // stores (HTML pages, the compiled app.css, JSON sidecars, inline JS for MCP
@@ -117,7 +129,7 @@ func (s *Store) Write(ctx context.Context, slug, path, content, contentType stri
 	// alt-text with em-dashes or non-Latin characters) round-trips safely.
 	encoded := encodeMetadata(metadata)
 
-	body, err := s.encodeBody(key, content, contentType)
+	body, err := s.encodeBody(key, path, content, contentType)
 	if err != nil {
 		return err
 	}
@@ -161,15 +173,15 @@ func (s *Store) WriteConditional(
 	if contentType == "" {
 		contentType = DefaultContentType
 	}
-	body, err := s.encodeBody(key, content, contentType)
+	body, err := s.encodeBody(key, path, content, contentType)
 	if err != nil {
 		return "", err
 	}
 
 	etag, err := s.backend.putConditional(ctx, key, []byte(body), contentType, encodeMetadata(metadata), expectedETag)
 	if err != nil {
-		if errors.Is(err, ErrPrecondition) && s.cache != nil {
-			s.cache.Remove(key)
+		if errors.Is(err, ErrPrecondition) {
+			s.cacheEvict(key)
 		}
 		return "", err
 	}
@@ -184,12 +196,36 @@ func (s *Store) cacheStore(key, content, etag, contentType string, metadata map[
 	if s.cache == nil {
 		return
 	}
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	s.cacheGen++
 	s.cache.Add(key, &S3Object{
 		Content:     content,
 		ETag:        etag,
 		ContentType: contentType,
 		Metadata:    cloneMetadata(metadata),
 	})
+}
+
+// cacheEvict drops key and marks every in-flight Read's fill as stale.
+func (s *Store) cacheEvict(key string) {
+	if s.cache == nil {
+		return
+	}
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	s.cacheGen++
+	s.cache.Remove(key)
+}
+
+// cacheFill caches what a Read fetched, unless a write or eviction happened
+// since the Read sampled gen before its GET. Skipping costs one more miss.
+func (s *Store) cacheFill(key string, obj *S3Object, gen uint64) {
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	if s.cacheGen == gen {
+		s.cache.Add(key, obj)
+	}
 }
 
 // ReadFresh is Read with the ARC cache bypassed (and the stale entry dropped).
@@ -201,7 +237,7 @@ func (s *Store) ReadFresh(ctx context.Context, slug, path string) (*S3Object, er
 		if err != nil {
 			return nil, err
 		}
-		s.cache.Remove(slug + "/" + path)
+		s.cacheEvict(slug + "/" + path)
 	}
 	return s.Read(ctx, slug, path)
 }
@@ -210,8 +246,12 @@ func (s *Store) ReadFresh(ctx context.Context, slug, path string) (*S3Object, er
 // because callers (proxy, agent, MCP, lint) consume the decompressed form via
 // Read — the stored representation is an implementation detail of this
 // package, not part of the external object contract.
-func (s *Store) encodeBody(key, content, contentType string) (string, error) {
-	if !isCompressibleContentType(contentType) {
+//
+// StateDir is the exception: internal/state reads and writes its blob with
+// its own S3 client and no decoding, so a copy through here (snapshot
+// restore, remix) must land in the format that reader expects.
+func (s *Store) encodeBody(key, path, content, contentType string) (string, error) {
+	if !isCompressibleContentType(contentType) || strings.HasPrefix(path, StateDir) {
 		return content, nil
 	}
 	compressed, err := compressutil.Compress([]byte(content))
@@ -285,12 +325,16 @@ func (s *Store) Read(ctx context.Context, slug, path string) (*S3Object, error) 
 	}
 	key := slug + "/" + path
 
+	var gen uint64
 	if s.cache != nil {
 		if cached, ok := s.cache.Get(key); ok {
 			slog.Debug("store.cache", "slug", slug, "path", path, "hit", true)
 			return cached, nil
 		}
 		slog.Debug("store.cache", "slug", slug, "path", path, "hit", false)
+		s.cacheMu.Lock()
+		gen = s.cacheGen
+		s.cacheMu.Unlock()
 	}
 
 	raw, err := s.backend.get(ctx, key)
@@ -302,7 +346,7 @@ func (s *Store) Read(ctx context.Context, slug, path string) (*S3Object, error) 
 		// backend, matching the prior NoSuchKey behaviour.
 		obj := &S3Object{}
 		if s.cache != nil {
-			s.cache.Add(key, obj)
+			s.cacheFill(key, obj, gen)
 		}
 		return obj, nil
 	}
@@ -310,8 +354,10 @@ func (s *Store) Read(ctx context.Context, slug, path string) (*S3Object, error) 
 	// Sniff zstd magic and decompress. Pre-compression objects (raw HTML, CSS,
 	// JSON written before this package learned to compress) pass through
 	// unchanged. No metadata flag needed because the magic bytes don't collide
-	// with anything the platform stores in plaintext.
-	payload, err := compressutil.MaybeDecompress(raw.body)
+	// with anything the platform stores in plaintext. The same lack of a flag
+	// means a planted frame (an imported .png whose bytes are zstd) decodes
+	// too, and this read can be anonymous, hence the cap.
+	payload, err := compressutil.MaybeDecompress(raw.body, maxDecodedBytes)
 	if err != nil {
 		return nil, fmt.Errorf("failed to decompress object %s/%s: %w", slug, path, err)
 	}
@@ -324,7 +370,7 @@ func (s *Store) Read(ctx context.Context, slug, path string) (*S3Object, error) 
 	}
 
 	if s.cache != nil {
-		s.cache.Add(key, obj)
+		s.cacheFill(key, obj, gen)
 	}
 
 	return obj, nil
@@ -394,9 +440,7 @@ func (s *Store) Delete(ctx context.Context, slug, path string) error {
 	if err != nil {
 		return err
 	}
-	if s.cache != nil {
-		s.cache.Remove(key)
-	}
+	s.cacheEvict(key)
 	return nil
 }
 
@@ -418,9 +462,7 @@ func (s *Store) Copy(ctx context.Context, slug, srcPath, dstPath string) error {
 	if err != nil {
 		return err
 	}
-	if s.cache != nil {
-		s.cache.Remove(dstKey)
-	}
+	s.cacheEvict(dstKey)
 	return nil
 }
 
@@ -438,9 +480,7 @@ func (s *Store) UpdateMetadata(ctx context.Context, slug, path, contentType stri
 	if err != nil {
 		return err
 	}
-	if s.cache != nil {
-		s.cache.Remove(key)
-	}
+	s.cacheEvict(key)
 	return nil
 }
 
