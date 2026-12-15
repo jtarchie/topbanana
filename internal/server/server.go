@@ -253,6 +253,12 @@ func New(d Deps) (*echo.Echo, *Server) {
 		photoLimiter: photowall.NewLimiter(0.2, 5),
 	}
 	s.registry.initialRebuildIndexes(context.Background())
+	if s.mail != nil {
+		s.mail.SetRouted(func(tenant, domain string) bool {
+			slug, _, ok := s.MailRoute(domain)
+			return ok && slug == tenant
+		})
+	}
 	if s.mcpSecret != "" {
 		oa, err := s.newOAuthServer()
 		if err != nil {

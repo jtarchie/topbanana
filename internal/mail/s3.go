@@ -57,9 +57,17 @@ func (o Options) withDefaults() Options {
 
 // Store keys every listed field into _mail/{slug}/{rev}~{rand}~{expMs}~{inbox}~{domain}~{b64 from}~{b64 subj} so a page is one LIST, never a HEAD per row; rev inverts time for newest-first, and the id {rev}~{rand} is a key prefix so Get needs no index.
 type Store struct {
-	s    *store.Store
-	opts Options
-	over atomic.Bool
+	s      *store.Store
+	opts   Options
+	over   atomic.Bool
+	routed func(tenant, domain string) bool
+}
+
+// SetRouted installs the write-time route check; call it before serving SMTP. RCPT resolved the route earlier, and the site may have been deleted since, so DeleteTenant has already run and the slug's next owner would inherit the message.
+func (s *Store) SetRouted(fn func(tenant, domain string) bool) { s.routed = fn }
+
+func (s *Store) stillRouted(m mailstore.Message) bool {
+	return s.routed == nil || s.routed(m.Tenant, m.Domain)
 }
 
 // New wraps the site bucket. Call RunReaper, or expired mail stays on disk (reads already hide it).
@@ -95,6 +103,11 @@ func (s *Store) Deliver(ctx context.Context, msgs []mailstore.Message) error {
 		if err != nil {
 			return err
 		}
+		// Dropped, not refused: msgs can span tenants, and an error would make the sender retry every other copy.
+		if !s.stillRouted(m) {
+			slog.Info("mail.dropped_unrouted", "slug", m.Tenant, "domain", m.Domain)
+			continue
+		}
 		expires := m.ExpiresAt
 		if expires.IsZero() {
 			expires = m.ReceivedAt.Add(s.opts.TTL)
@@ -112,6 +125,12 @@ func (s *Store) Deliver(ctx context.Context, msgs []mailstore.Message) error {
 		err = s.s.WriteRaw(ctx, key, string(m.Raw), "message/rfc822", map[string]string{"from": asciiOnly(m.From)})
 		if err != nil {
 			return fmt.Errorf("deliver %s/%s: %w", m.Tenant, m.Inbox, err)
+		}
+		// A delete that landed during the PUT swept before our key existed; the build tombstone flips first, so this sees it.
+		if !s.stillRouted(m) {
+			derr := s.s.DeleteRaw(ctx, key)
+			slog.Info("mail.dropped_unrouted", "slug", m.Tenant, "domain", m.Domain, "cleanup_err", derr)
+			continue
 		}
 		slog.Info("mail.delivered", "slug", m.Tenant, "domain", m.Domain, "bytes", len(m.Raw))
 	}
