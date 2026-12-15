@@ -47,6 +47,7 @@ func (s *Server) cnameProvesFor(host string) bool {
 const maxDomainsPerSite = 20
 
 // provesControl accepts a CNAME to the site's own subdomain or the per-site TXT.
+// ponytail: the CNAME names only the slug, not the owner, and slugs are reusable, so a deleted site's dangling CNAME proves control for whoever re-registers the slug (reproduced with fakeResolver). Closing it is a product call: TXT-only proof, or slugs that stay reserved to their last owner. Upgrade path: drop the CNAME branch here, or persist a per-slug released-hosts list that deleteApp writes and this refuses (audit, needs-validation).
 func (s *Server) provesControl(ctx context.Context, slug, owner, host string) bool {
 	ctx, cancel := context.WithTimeout(ctx, dnsLookupTimeout)
 	defer cancel()
