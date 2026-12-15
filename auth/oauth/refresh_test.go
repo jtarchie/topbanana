@@ -34,7 +34,7 @@ func connect(t *testing.T, s *Server) (clientID string, tok tokenResponse) {
 	clientID = registerTestClient(t, s)
 	verifier, challenge := pkcePair()
 	signIn("user@example.com")
-	code, err := s.st.newCode(context.Background(), "user@example.com", clientID, "https://cb.example/done", challenge)
+	code, err := s.st.newCode(context.Background(), "user@example.com", clientID, "https://cb.example/done", challenge, generation.Load().(genResult).gen)
 	if err != nil {
 		t.Fatalf("newCode: %v", err)
 	}

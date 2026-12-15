@@ -83,7 +83,7 @@ func (s *Server) photoQRHandler(c *echo.Context) error {
 func (s *Server) photoUploadHandler(c *echo.Context, slug string, epoch uint64) error {
 	ctx := c.Request().Context()
 
-	if !s.photoLimiter.Allow(slug + "|" + c.RealIP()) {
+	if !s.photoLimiter.Allow(slug + "|" + photowall.ClientKey(c.RealIP())) {
 		return echo.NewHTTPError(http.StatusTooManyRequests, "too many uploads — please wait a moment and try again")
 	}
 

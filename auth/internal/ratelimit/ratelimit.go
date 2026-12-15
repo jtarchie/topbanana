@@ -7,6 +7,7 @@
 package ratelimit
 
 import (
+	"net/netip"
 	"sync"
 	"time"
 
@@ -72,4 +73,20 @@ func (l *Limiter) Allow(key string) bool {
 	}
 	e.lastUsed = now
 	return e.limiter.Allow()
+}
+
+// ClientKey is the bucket key for a client address. An IPv6 client is keyed
+// on its /64, the smallest block a host is routinely handed, so it cannot mint
+// a bucket per address; IPv4 (mapped or not) keys on the address. Anything
+// unparseable passes through unchanged.
+func ClientKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap().WithZone("")
+	if addr.Is4() {
+		return addr.String()
+	}
+	return netip.PrefixFrom(addr, 64).Masked().String()
 }

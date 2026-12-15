@@ -37,7 +37,7 @@ func (s *Server) registerCreateUploadTicket(srv *mcp.Server) {
 		if err != nil {
 			return nil, nil, err
 		}
-		token, err := auth.MintUploadTicket(s.mcpSecret, user.Email, in.Slug, auth.UploadTicketTTL, maxUploadBytes)
+		token, err := auth.MintUploadTicket(s.mcpSecret, user.Email, in.Slug, user.Generation, auth.UploadTicketTTL, maxUploadBytes)
 		if err != nil {
 			return nil, nil, fmt.Errorf("mint upload ticket: %w", err)
 		}
@@ -95,9 +95,13 @@ func (s *Server) uploadTicketHandler(c *echo.Context) error {
 	slug := ticket.Slug
 	// Re-check ownership at upload time (the ticket only proves it was valid at
 	// mint): the user might be disabled or the slug reassigned since.
-	_, err = s.authorizeSlugOwner(c.Request().Context(), ticket.Email, slug)
+	user, err := s.authorizeSlugOwner(c.Request().Context(), ticket.Email, slug)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusForbidden, "not authorized for this site")
+	}
+	// A ticket from before "sign out everywhere" ends with the bearer that minted it.
+	if user.Generation != ticket.Generation {
+		return echo.NewHTTPError(http.StatusUnauthorized, "invalid or expired upload ticket")
 	}
 
 	// Never trust the ticket's cap beyond the server's own ceiling.

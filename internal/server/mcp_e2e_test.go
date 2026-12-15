@@ -99,7 +99,7 @@ func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // against the server's /mcp endpoint.
 func connectMCP(t *testing.T, srv *httptest.Server, email string) *mcp.ClientSession {
 	t.Helper()
-	token, err := auth.MintMCPToken(mcpTestSecret, email, "", auth.MCPTokenTTL)
+	token, err := auth.MintMCPToken(mcpTestSecret, email, "", "", auth.MCPTokenTTL)
 	if err != nil {
 		t.Fatalf("mint token: %v", err)
 	}

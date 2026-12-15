@@ -131,7 +131,11 @@ func (s *Server) consentHandler(c *echo.Context) error {
 	if !hmac.Equal([]byte(r.PostForm.Get("consent")), []byte(s.consentToken(req))) {
 		return mcpRespString(c, http.StatusForbidden, "approval expired or not from this page; start connecting again")
 	}
-	code, err := s.st.newCode(r.Context(), req.email, req.clientID, req.redirectURI, req.challenge)
+	gen, err := s.cfg.Generation(r.Context(), req.email)
+	if err != nil {
+		return mcpRespString(c, http.StatusServiceUnavailable, "could not issue authorization code")
+	}
+	code, err := s.st.newCode(r.Context(), req.email, req.clientID, req.redirectURI, req.challenge, gen)
 	if err != nil {
 		// Failing now beats redirecting with a code the token endpoint can never resolve.
 		return mcpRespString(c, http.StatusInternalServerError, "could not issue authorization code")

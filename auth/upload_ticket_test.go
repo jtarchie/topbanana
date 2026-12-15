@@ -9,7 +9,7 @@ const testSecret = "test-mcp-secret-0123456789"
 
 func TestUploadTicketRoundTrip(t *testing.T) {
 	t.Parallel()
-	tok, err := MintUploadTicket(testSecret, "User@Example.com", "fast-flame-71", UploadTicketTTL, 5<<20)
+	tok, err := MintUploadTicket(testSecret, "User@Example.com", "fast-flame-71", "", UploadTicketTTL, 5<<20)
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
@@ -30,15 +30,15 @@ func TestUploadTicketRoundTrip(t *testing.T) {
 
 func TestMintUploadTicketValidation(t *testing.T) {
 	t.Parallel()
-	_, err := MintUploadTicket("", "a@b.com", "slug", UploadTicketTTL, 1)
+	_, err := MintUploadTicket("", "a@b.com", "slug", "", UploadTicketTTL, 1)
 	if err == nil {
 		t.Error("empty secret must error")
 	}
-	_, err = MintUploadTicket(testSecret, "", "slug", UploadTicketTTL, 1)
+	_, err = MintUploadTicket(testSecret, "", "slug", "", UploadTicketTTL, 1)
 	if err == nil {
 		t.Error("empty email must error")
 	}
-	_, err = MintUploadTicket(testSecret, "a@b.com", "", UploadTicketTTL, 1)
+	_, err = MintUploadTicket(testSecret, "a@b.com", "", "", UploadTicketTTL, 1)
 	if err == nil {
 		t.Error("empty slug must error")
 	}
@@ -46,7 +46,7 @@ func TestMintUploadTicketValidation(t *testing.T) {
 
 func TestParseUploadTicketRejections(t *testing.T) {
 	t.Parallel()
-	good, err := MintUploadTicket(testSecret, "a@b.com", "slug", UploadTicketTTL, 1)
+	good, err := MintUploadTicket(testSecret, "a@b.com", "slug", "", UploadTicketTTL, 1)
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestParseUploadTicketRejections(t *testing.T) {
 		t.Error("tampered token must be rejected")
 	}
 
-	expired, err := MintUploadTicket(testSecret, "a@b.com", "slug", -time.Minute, 1)
+	expired, err := MintUploadTicket(testSecret, "a@b.com", "slug", "", -time.Minute, 1)
 	if err != nil {
 		t.Fatalf("mint expired: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestParseUploadTicketRejections(t *testing.T) {
 // though both are signed with the same secret.
 func TestUploadTicketAudienceSeparation(t *testing.T) {
 	t.Parallel()
-	mcpTok, err := MintMCPToken(testSecret, "a@b.com", "", MCPTokenTTL)
+	mcpTok, err := MintMCPToken(testSecret, "a@b.com", "", "", MCPTokenTTL)
 	if err != nil {
 		t.Fatalf("mint mcp: %v", err)
 	}
@@ -84,7 +84,7 @@ func TestUploadTicketAudienceSeparation(t *testing.T) {
 		t.Error("an MCP bearer token must not parse as an upload ticket")
 	}
 
-	ticket, err := MintUploadTicket(testSecret, "a@b.com", "slug", UploadTicketTTL, 1)
+	ticket, err := MintUploadTicket(testSecret, "a@b.com", "slug", "", UploadTicketTTL, 1)
 	if err != nil {
 		t.Fatalf("mint ticket: %v", err)
 	}

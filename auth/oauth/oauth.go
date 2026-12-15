@@ -36,6 +36,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -46,6 +47,8 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v5"
+	"github.com/labstack/echo/v5/middleware"
+	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
 
 	"github.com/jtarchie/topbanana/auth"
 	"github.com/jtarchie/topbanana/auth/blob"
@@ -151,6 +154,9 @@ type mcpAuthCode struct {
 	RedirectURI   string    `json:"redirect_uri"`
 	CodeChallenge string    `json:"code_challenge"`
 	Expires       time.Time `json:"expires"`
+	// Generation is the account's at approval; redemption under any other
+	// means a sign-out-everywhere came in between, so the code is dead too.
+	Generation string `json:"gen,omitempty"`
 	// Consumed marks a code that has been redeemed. Written by the winning
 	// compare-and-set in takeCode, which is what makes redemption single use
 	// across instances; the delete that follows is only cleanup. A record
@@ -378,7 +384,7 @@ var ErrClientNotFound = errors.New("oauth: client not found")
 // but silently breaks single use: if instance A issues, B redeems, and the
 // request retries onto A, A's map still says yes and mints a second token. A
 // cache whose staleness grants access isn't a cache.
-func (st *mcpOAuthState) newCode(ctx context.Context, email, clientID, redirectURI, challenge string) (string, error) {
+func (st *mcpOAuthState) newCode(ctx context.Context, email, clientID, redirectURI, challenge, gen string) (string, error) {
 	code := mcpRandomToken()
 	body, err := json.Marshal(mcpAuthCode{
 		Email:         email,
@@ -386,6 +392,7 @@ func (st *mcpOAuthState) newCode(ctx context.Context, email, clientID, redirectU
 		RedirectURI:   redirectURI,
 		CodeChallenge: challenge,
 		Expires:       time.Now().Add(mcpAuthCodeTTL),
+		Generation:    gen,
 	})
 	if err != nil {
 		return "", fmt.Errorf("oauth: marshal auth code: %w", err)
@@ -519,10 +526,10 @@ func (s *Server) Mount(e *echo.Echo) {
 	e.GET("/.well-known/oauth-protected-resource/mcp", s.protectedResourceHandler)
 	e.GET("/.well-known/oauth-protected-resource", s.protectedResourceHandler)
 	e.GET("/.well-known/oauth-authorization-server", s.authServerMetadataHandler)
-	e.POST("/oauth/register", s.registerHandler)
+	e.POST("/oauth/register", s.registerHandler, middleware.BodyLimit(registerBodyLimit))
 	e.GET("/oauth/authorize", s.authorizeHandler)
 	e.POST("/oauth/authorize", s.consentHandler)
-	e.POST("/oauth/token", s.tokenHandler)
+	e.POST("/oauth/token", s.tokenHandler, middleware.BodyLimit(tokenBodyLimit))
 }
 
 // ResourceMetadataURL is what the bearer middleware on the protected endpoint
@@ -565,6 +572,36 @@ func (s *Server) Clients(ctx context.Context) ([]Client, error) {
 // registration, so a caller doesn't report a revocation that didn't happen.
 func (s *Server) RevokeClient(ctx context.Context, id string) error {
 	return s.st.revokeClient(ctx, id)
+}
+
+// errClientLookup is a store failure while checking a bearer's client: not
+// ErrInvalidToken, which would send a working client off to re-authorize
+// over a blip.
+var errClientLookup = errors.New("oauth: client lookup failed")
+
+// Verifier wraps the bearer verifier so a token stops working the moment the
+// client it was issued to is revoked, not when it expires. One uncached store
+// read per request, for the same reason client() is uncached.
+func (s *Server) Verifier(next mcpauth.TokenVerifier) mcpauth.TokenVerifier {
+	return func(ctx context.Context, token string, r *http.Request) (*mcpauth.TokenInfo, error) {
+		info, err := next(ctx, token, r)
+		if err != nil {
+			return nil, err
+		}
+		id := auth.MCPTokenClientID(info)
+		// ponytail: tokens minted before client_id was stamped carry none and pass; refuse "" once MCPTokenTTL has passed since this shipped.
+		if id == "" {
+			return info, nil
+		}
+		_, registered, err := s.st.client(ctx, id)
+		if err != nil {
+			return nil, errClientLookup
+		}
+		if !registered {
+			return nil, mcpauth.ErrInvalidToken
+		}
+		return info, nil
+	}
 }
 
 // --- well-known metadata ----------------------------------------------------
@@ -615,8 +652,16 @@ func supportedGrantTypes() []string {
 
 // --- dynamic client registration (RFC 7591, minimal) ------------------------
 
+// Registration is anonymous and stored, so its size is ours to bound: a real
+// client sends a name and a loopback callback or two.
+const (
+	registerBodyLimit   = 16 << 10
+	maxClientNameBytes  = 256
+	maxRedirectURIBytes = 2048
+)
+
 func (s *Server) registerHandler(c *echo.Context) error {
-	if !s.st.registerLimiter.Allow(c.RealIP()) {
+	if !s.st.registerLimiter.Allow(ratelimit.ClientKey(c.RealIP())) {
 		return mcpRespJSON(c, http.StatusTooManyRequests, map[string]string{
 			"error":             "temporarily_unavailable",
 			"error_description": "too many registration attempts — please retry shortly",
@@ -632,6 +677,14 @@ func (s *Server) registerHandler(c *echo.Context) error {
 	}
 	if len(req.RedirectURIs) == 0 {
 		return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_redirect_uri"})
+	}
+	if len(req.ClientName) > maxClientNameBytes {
+		return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_client_metadata"})
+	}
+	for _, u := range req.RedirectURIs {
+		if len(u) > maxRedirectURIBytes {
+			return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_redirect_uri"})
+		}
 	}
 	clientID, err := s.st.registerClient(c.Request().Context(), req.RedirectURIs, req.ClientName)
 	if err != nil {
@@ -651,7 +704,17 @@ func (s *Server) registerHandler(c *echo.Context) error {
 
 // --- token endpoint ---------------------------------------------------------
 
+// tokenBodyLimit fits a code, a verifier and a refresh token many times over;
+// the endpoint is anonymous, so nothing larger is read.
+const tokenBodyLimit = 16 << 10
+
 func (s *Server) tokenHandler(c *echo.Context) error {
+	// RFC 6749 §3.2 is urlencoded only. Refusing anything else before the first
+	// FormValue keeps a multipart body from being parsed into memory and temp files.
+	mt, _, _ := mime.ParseMediaType(c.Request().Header.Get(echo.HeaderContentType))
+	if mt != echo.MIMEApplicationForm {
+		return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
+	}
 	switch c.FormValue("grant_type") {
 	case "authorization_code":
 		return s.exchangeCode(c)
@@ -709,6 +772,9 @@ func (s *Server) exchangeCode(c *echo.Context) error {
 	gen, err := s.cfg.Generation(ctx, ac.Email)
 	if err != nil {
 		return s.generationErr(c, err)
+	}
+	if gen != ac.Generation {
+		return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
 	}
 	return s.grant(c, ac.Email, clientID, "", "", gen)
 }
@@ -787,7 +853,7 @@ func (s *Server) grant(c *echo.Context, email, clientID, family, refresh, gen st
 	if !registered {
 		return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
 	}
-	token, err := auth.MintMCPToken(s.cfg.Secret, email, gen, auth.MCPTokenTTL)
+	token, err := auth.MintMCPToken(s.cfg.Secret, email, gen, clientID, auth.MCPTokenTTL)
 	if err != nil {
 		return mcpRespJSON(c, http.StatusInternalServerError, map[string]string{"error": "server_error"})
 	}

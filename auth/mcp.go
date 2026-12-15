@@ -52,6 +52,9 @@ type mcpClaims struct {
 	Scopes []string `json:"scope,omitempty"`
 	// Generation is the account's User.Generation at issue; see there.
 	Generation string `json:"gen,omitempty"`
+	// ClientID is the OAuth registration the token was issued to, so
+	// revoking it can end the token too (oauth.Server.Verifier).
+	ClientID string `json:"client_id,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -59,11 +62,21 @@ type mcpClaims struct {
 // TokenInfo.Extra, for Auth.MCPVerifier to compare.
 const generationKey = "gen"
 
+// clientIDKey is where MCPTokenVerifier leaves the token's client_id.
+const clientIDKey = "client_id"
+
+// MCPTokenClientID is the OAuth client a verified token was issued to, or ""
+// for a token minted before tokens carried one.
+func MCPTokenClientID(info *mcpauth.TokenInfo) string {
+	id, _ := info.Extra[clientIDKey].(string)
+	return id
+}
+
 // MintMCPToken signs a bearer JWT for email, under the account's generation,
-// valid for ttl. secret is the HMAC signing key (the --mcp-secret flag); an
+// issued to OAuth client clientID, valid for ttl. secret is the HMAC signing key (the --mcp-secret flag); an
 // empty secret is a configuration error because it would make every token
 // forgeable.
-func MintMCPToken(secret, email, generation string, ttl time.Duration) (string, error) {
+func MintMCPToken(secret, email, generation, clientID string, ttl time.Duration) (string, error) {
 	if secret == "" {
 		return "", errors.New("auth: mcp secret not configured")
 	}
@@ -75,6 +88,7 @@ func MintMCPToken(secret, email, generation string, ttl time.Duration) (string, 
 	claims := mcpClaims{
 		Scopes:     []string{MCPScope},
 		Generation: generation,
+		ClientID:   clientID,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   email,
 			Audience:  jwt.ClaimStrings{mcpAudience},
@@ -125,7 +139,7 @@ func MCPTokenVerifier(secret string) mcpauth.TokenVerifier {
 			Scopes:     claims.Scopes,
 			Expiration: expiration,
 			UserID:     claims.Subject,
-			Extra:      map[string]any{generationKey: claims.Generation},
+			Extra:      map[string]any{generationKey: claims.Generation, clientIDKey: claims.ClientID},
 		}, nil
 	}
 }

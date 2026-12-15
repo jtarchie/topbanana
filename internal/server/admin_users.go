@@ -256,8 +256,8 @@ func (s *adminController) mcpClientRows(ctx context.Context) ([]adminMCPClientRo
 
 // adminMCPClientRevokeHandler deletes one MCP client registration. The tool
 // holding that client_id has to re-register (and re-authorize with a passkey)
-// before it can connect again; any access token it already minted stays valid
-// until it expires, since tokens are self-contained JWTs.
+// before it can connect again; its access tokens stop at the next request,
+// since oauth.Server.Verifier checks the registration still exists.
 func (s *adminController) adminMCPClientRevokeHandler(c *echo.Context) error {
 	if s.mcpOAuth == nil {
 		return notFound()
