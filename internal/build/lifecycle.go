@@ -23,14 +23,15 @@ var ErrRetired = errors.New("this site has been deleted")
 const retireWait = 10 * time.Second
 
 type siteRun struct {
+	user   string
 	cancel context.CancelFunc
 	done   chan struct{}
 }
 
 // claimRun reserves slug atomically, because a status read before Start let concurrent edits both pass.
-func (svc *Service) claimRun(slug string) (context.Context, uint64, func(), error) {
+func (svc *Service) claimRun(slug, user string) (context.Context, uint64, func(), error) {
 	for attempt := 0; ; attempt++ {
-		ctx, epoch, release, prev := svc.tryClaimRun(slug)
+		ctx, epoch, release, prev := svc.tryClaimRun(slug, user)
 		if release != nil {
 			return ctx, epoch, release, nil
 		}
@@ -49,7 +50,7 @@ func (svc *Service) claimRun(slug string) (context.Context, uint64, func(), erro
 	}
 }
 
-func (svc *Service) tryClaimRun(slug string) (context.Context, uint64, func(), *siteRun) {
+func (svc *Service) tryClaimRun(slug, user string) (context.Context, uint64, func(), *siteRun) {
 	svc.lifeMu.Lock()
 	defer svc.lifeMu.Unlock()
 	if svc.tombs[slug] {
@@ -62,7 +63,7 @@ func (svc *Service) tryClaimRun(slug string) (context.Context, uint64, func(), *
 		svc.runs = map[string]*siteRun{}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &siteRun{cancel: cancel, done: make(chan struct{})}
+	r := &siteRun{user: user, cancel: cancel, done: make(chan struct{})}
 	svc.runs[slug] = r
 	release := func() {
 		cancel()
@@ -115,13 +116,38 @@ func (svc *Service) Retire(slug string) {
 	svc.epochs[slug]++
 	r := svc.runs[slug]
 	svc.lifeMu.Unlock()
-	if r == nil {
+	if r != nil {
+		stopRun(slug, r)
+	}
+}
+
+// CancelUserRuns stops every run user started, without retiring the slug: the site lives on, but a disabled or signed-out user must not keep spending model calls and writing to it.
+func (svc *Service) CancelUserRuns(user string) {
+	if user == "" {
 		return
 	}
+	svc.lifeMu.Lock()
+	var mine map[string]*siteRun
+	for slug, r := range svc.runs {
+		if r.user == user {
+			if mine == nil {
+				mine = map[string]*siteRun{}
+			}
+			mine[slug] = r
+		}
+	}
+	svc.lifeMu.Unlock()
+	for slug, r := range mine {
+		stopRun(slug, r)
+	}
+}
+
+// stopRun cancels r and waits a bounded time so the caller's return means no more writes from it.
+func stopRun(slug string, r *siteRun) {
 	r.cancel()
 	select {
 	case <-r.done:
 	case <-time.After(retireWait):
-		slog.Warn("build.retire_timeout", "slug", slug)
+		slog.Warn("build.stop_timeout", "slug", slug)
 	}
 }

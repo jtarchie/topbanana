@@ -243,7 +243,7 @@ func (s *accountController) accountSignOutEverywhereHandler(c *echo.Context) err
 	}
 	email := auth.NormalizeEmail(user.Email)
 	ctx := c.Request().Context()
-	err := s.auth.Sessions.RevokeAllForUser(ctx, email)
+	err := s.revokeAllFor(ctx, email)
 	if err != nil {
 		return httpErr(http.StatusInternalServerError, "revoke sessions", err)
 	}
@@ -296,7 +296,7 @@ func (s *accountController) accountDeleteHandler(c *echo.Context) error {
 	if sweepErr != nil {
 		slog.Error("account.delete.share_revoke_failed", "email", email, "err", sweepErr)
 	}
-	revokeErr := s.auth.Sessions.RevokeAllForUser(ctx, email)
+	revokeErr := s.revokeAllFor(ctx, email)
 	if revokeErr != nil {
 		// The account is going away regardless; a failed revoke just means a
 		// stale cookie that the deleted user record will reject on next use.
@@ -377,6 +377,12 @@ func (s *accountController) accountRemovePasskeyHandler(c *echo.Context) error {
 	}
 	slog.Info("account.passkey.removed", "email", email)
 	return c.Redirect(http.StatusSeeOther, "/account?flash="+urlEscape("Passkey removed")) //nolint:wrapcheck
+}
+
+// revokeAllFor is every sign-out-everywhere: sessions and MCP tokens go, and so do the user's in-flight build/edit runs, which otherwise keep calling the model and writing the site.
+func (s *Server) revokeAllFor(ctx context.Context, email string) error {
+	s.build.CancelUserRuns(auth.NormalizeEmail(email))
+	return s.auth.Sessions.RevokeAllForUser(ctx, email) //nolint:wrapcheck // callers wrap
 }
 
 // revokePendingInvitesFor best-effort revokes every unconsumed invite for the
