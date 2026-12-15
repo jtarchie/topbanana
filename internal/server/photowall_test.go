@@ -11,12 +11,15 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jtarchie/topbanana/auth"
 	"github.com/jtarchie/topbanana/auth/blob"
+	"github.com/jtarchie/topbanana/internal/archive"
 	"github.com/jtarchie/topbanana/internal/build"
 	"github.com/jtarchie/topbanana/internal/events"
 	"github.com/jtarchie/topbanana/internal/photowall"
+	"github.com/jtarchie/topbanana/internal/portable"
 	"github.com/jtarchie/topbanana/internal/sandbox"
 	"github.com/jtarchie/topbanana/internal/server"
 	"github.com/jtarchie/topbanana/internal/snapshot"
@@ -555,8 +558,26 @@ func TestPhotoWall_PendingPreviewServesOnlyImages(t *testing.T) {
 	slug := "pwforge-" + freshSlug(t)
 	cleanupSlug(t, ctx, st, snapSvc, slug)
 	seedPhotoWallSite(t, ctx, st, slug, "photowall")
-	// What a hand-made import archive writes: portable.Import drops only the sidecar and _state/.
-	mustWrite(t, ctx, st, slug, "_pending/00000042.html", "<script>fetch('/admin/users')</script>", "text/html")
+	// A hand-made import archive: portable.Import drops only the sidecar and _state/.
+	var archiveBuf bytes.Buffer
+	aw, err := archive.NewWriter(&archiveBuf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = aw.WriteFile("index.html", []byte("<!DOCTYPE html><html><body>x</body></html>"), "text/html", nil, time.Now())
+	if err == nil {
+		err = aw.WriteFile("_pending/00000042.html", []byte("<script>fetch('/admin/users')</script>"), "text/html", nil, time.Now())
+	}
+	if err == nil {
+		err = aw.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = portable.Import(ctx, st, slug, archiveBuf.Bytes())
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
 	stateStore := state.NewMemory()
 
 	snap, err := stateStore.Load(ctx, slug)
