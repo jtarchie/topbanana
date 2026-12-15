@@ -36,6 +36,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -523,7 +524,7 @@ func (s *Server) Mount(e *echo.Echo) {
 	e.POST("/oauth/register", s.registerHandler, middleware.BodyLimit(registerBodyLimit))
 	e.GET("/oauth/authorize", s.authorizeHandler)
 	e.POST("/oauth/authorize", s.consentHandler)
-	e.POST("/oauth/token", s.tokenHandler)
+	e.POST("/oauth/token", s.tokenHandler, middleware.BodyLimit(tokenBodyLimit))
 }
 
 // ResourceMetadataURL is what the bearer middleware on the protected endpoint
@@ -668,7 +669,17 @@ func (s *Server) registerHandler(c *echo.Context) error {
 
 // --- token endpoint ---------------------------------------------------------
 
+// tokenBodyLimit fits a code, a verifier and a refresh token many times over;
+// the endpoint is anonymous, so nothing larger is read.
+const tokenBodyLimit = 16 << 10
+
 func (s *Server) tokenHandler(c *echo.Context) error {
+	// RFC 6749 §3.2 is urlencoded only. Refusing anything else before the first
+	// FormValue keeps a multipart body from being parsed into memory and temp files.
+	mt, _, _ := mime.ParseMediaType(c.Request().Header.Get(echo.HeaderContentType))
+	if mt != echo.MIMEApplicationForm {
+		return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
+	}
 	switch c.FormValue("grant_type") {
 	case "authorization_code":
 		return s.exchangeCode(c)

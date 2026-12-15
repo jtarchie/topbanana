@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"html"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -583,5 +584,51 @@ func TestMCPRegisterHandler_BoundsTheMetadata(t *testing.T) {
 	}
 	if code := post("Claude Code", "http://localhost:5555/callback"); code != http.StatusCreated {
 		t.Fatalf("ordinary registration = %d, want 201", code)
+	}
+}
+
+// Audit: a 60 MB multipart body to /oauth/token was parsed in full, spooling to a temp file.
+func TestMCPTokenHandler_OnlySmallFormBodies(t *testing.T) {
+	s := newOAuthTestServer(t)
+	e := echo.New()
+	s.Mount(e)
+	verifier, challenge := pkcePair()
+	clientID := registerTestClient(t, s)
+	validForm := func() url.Values {
+		code, err := s.st.newCode(context.Background(), "user@example.com", clientID, "https://cb.example/done", challenge)
+		if err != nil {
+			t.Fatalf("newCode: %v", err)
+		}
+		return url.Values{
+			"grant_type": {"authorization_code"}, "code": {code},
+			"client_id": {clientID}, "redirect_uri": {"https://cb.example/done"}, "code_verifier": {verifier},
+		}
+	}
+	post := func(body, contentType string) int {
+		req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(body))
+		req.Header.Set(echo.HeaderContentType, contentType)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	var mp strings.Builder
+	w := multipart.NewWriter(&mp)
+	for k, v := range validForm() {
+		_ = w.WriteField(k, v[0])
+	}
+	_ = w.Close()
+	if code := post(mp.String(), w.FormDataContentType()); code == http.StatusOK {
+		t.Errorf("multipart token request was honoured")
+	}
+
+	padded := validForm()
+	padded.Set("pad", strings.Repeat("x", 1<<20))
+	if code := post(padded.Encode(), echo.MIMEApplicationForm); code == http.StatusOK {
+		t.Errorf("1 MiB token request was honoured")
+	}
+
+	if code := post(validForm().Encode(), "application/x-www-form-urlencoded; charset=utf-8"); code != http.StatusOK {
+		t.Errorf("ordinary token request with a charset = %d, want 200", code)
 	}
 }
