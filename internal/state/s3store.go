@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 
+	"github.com/jtarchie/topbanana/internal/compressutil"
 	"github.com/jtarchie/topbanana/internal/store"
 )
 
@@ -58,6 +59,12 @@ func (s *S3Store) Load(ctx context.Context, slug string) (*Snapshot, error) {
 	body, err := io.ReadAll(out.Body)
 	if err != nil {
 		return nil, fmt.Errorf("state read %s: %w", key, err)
+	}
+
+	// Restores before the store exempted _state/ wrote this blob zstd-compressed; decode it so those sites load again.
+	body, err = compressutil.MaybeDecompress(body, MaxBytes)
+	if err != nil {
+		return nil, fmt.Errorf("state decompress %s: %w", key, err)
 	}
 
 	snap := NewSnapshot()
