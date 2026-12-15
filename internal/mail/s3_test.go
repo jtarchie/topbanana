@@ -83,3 +83,28 @@ func TestBadTenantAndID(t *testing.T) {
 		t.Fatal("id resolved across tenants")
 	}
 }
+
+// TestDeliverHoldsTenantBudgetBeforeReap: the reaper runs once a minute, so Deliver itself must keep a site under MaxPerTenant.
+func TestDeliverHoldsTenantBudgetBeforeReap(t *testing.T) {
+	t.Parallel()
+	c := storetest.NewClock()
+	s := open(t, storetest.Config{Now: c.Now})
+	s.opts.MaxPerTenant = 100
+	for range 4 {
+		m := storetest.Msg(c, "site", "x", "s")
+		m.Raw = []byte(strings.Repeat("y", 40))
+		storetest.Deliver(t, s, m)
+		c.Advance(time.Millisecond)
+	}
+	es, err := s.entries(t.Context(), s.opts.Prefix+"site/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var total int64
+	for _, e := range es {
+		total += e.size
+	}
+	if total > s.opts.MaxPerTenant || len(es) != 2 {
+		t.Fatalf("site holds %d bytes in %d messages before any Reap, want the newest 2 under 100", total, len(es))
+	}
+}

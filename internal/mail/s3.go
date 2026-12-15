@@ -98,6 +98,20 @@ type entry struct {
 }
 
 func (s *Store) Deliver(ctx context.Context, msgs []mailstore.Message) error {
+	incoming := map[string]int64{}
+	for _, m := range msgs {
+		prefix, err := s.tenantPrefix(m.Tenant)
+		if err != nil {
+			return err
+		}
+		incoming[prefix] += int64(len(m.Raw))
+	}
+	for prefix, n := range incoming {
+		err := s.makeRoom(ctx, prefix, n)
+		if err != nil {
+			return err
+		}
+	}
 	for _, m := range msgs {
 		prefix, err := s.tenantPrefix(m.Tenant)
 		if err != nil {
@@ -133,6 +147,27 @@ func (s *Store) Deliver(ctx context.Context, msgs []mailstore.Message) error {
 			continue
 		}
 		slog.Info("mail.delivered", "slug", m.Tenant, "domain", m.Domain, "bytes", len(m.Raw))
+	}
+	return nil
+}
+
+// makeRoom evicts a site's oldest mail so incoming fits under MaxPerTenant now: Reap runs once a minute, and until then each DATA could add SIZE x RCPTMAX unchecked.
+func (s *Store) makeRoom(ctx context.Context, prefix string, incoming int64) error {
+	es, err := s.entries(ctx, prefix)
+	if err != nil {
+		return err
+	}
+	kept := incoming
+	// Newest first, the same eviction order as Reap.
+	for _, e := range es {
+		if s.live(e.msg) && kept+e.size <= s.opts.MaxPerTenant {
+			kept += e.size
+			continue
+		}
+		err := s.s.DeleteRaw(ctx, e.key)
+		if err != nil {
+			return fmt.Errorf("evict %s: %w", e.key, err)
+		}
 	}
 	return nil
 }
