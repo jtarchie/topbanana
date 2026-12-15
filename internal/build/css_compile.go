@@ -21,6 +21,11 @@ import (
 // cold start (download) on a developer machine.
 const cssCompileTimeout = 90 * time.Second
 
+// cssCompileMaxInputBytes bounds Tailwind's memory, which grows with unique class candidates (2 MiB of arbitrary values: ~670 MiB RSS) while a real 1 MiB site stays near its 80 MiB floor.
+//
+// ponytail: bounds the worst case, does not fit it in a 256 MB VM; a memory limit on the child (prlimit or a cgroup) is the real cap.
+const cssCompileMaxInputBytes = 2 << 20
+
 // cssCompileSlot serializes Tailwind runs: two at once next to the server overflow a 256 MB VM.
 var cssCompileSlot = make(chan struct{}, 1)
 
@@ -72,6 +77,15 @@ func (svc *Service) OptimizeCSS(ctx context.Context, slug string) {
 		return
 	}
 	if len(pages) == 0 {
+		return
+	}
+	total := 0
+	for _, c := range contents {
+		total += len(c)
+	}
+	if total > cssCompileMaxInputBytes {
+		// The previous app.css stays: the site keeps its last styling rather than losing all of it.
+		slog.Warn("css.optimize.input_too_large", "slug", slug, "bytes", total, "max", cssCompileMaxInputBytes)
 		return
 	}
 
