@@ -586,7 +586,7 @@ func (s *Server) Verifier(next mcpauth.TokenVerifier) mcpauth.TokenVerifier {
 	return func(ctx context.Context, token string, r *http.Request) (*mcpauth.TokenInfo, error) {
 		info, err := next(ctx, token, r)
 		if err != nil {
-			return nil, err //nolint:wrapcheck
+			return nil, err
 		}
 		id := auth.MCPTokenClientID(info)
 		// ponytail: tokens minted before client_id was stamped carry none and pass; refuse "" once MCPTokenTTL has passed since this shipped.
