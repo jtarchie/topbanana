@@ -85,7 +85,7 @@ func (s *Server) storeUploadedAsset(ctx context.Context, slug, email, filename s
 	var caption agent.Caption
 	if strings.HasPrefix(contentType, "image/") {
 		var captionErr error
-		caption, captionErr = s.captionUpload(ctx, body, contentType)
+		caption, captionErr = s.captionUpload(ctx, email, body, contentType)
 		if captionErr != nil {
 			slog.Warn("upload.caption_failed", "slug", slug, "path", relPath, "err", captionErr)
 		}
@@ -147,7 +147,16 @@ func uploadKind(filename string, body []byte) (contentType, ext string, ok bool)
 // captionUpload runs the vision sub-agent under a bounded deadline so a slow
 // or unresponsive model can't hold the upload request open. The returned
 // caption is zero-valued on failure; callers must tolerate that.
-func (s *Server) captionUpload(ctx context.Context, body []byte, contentType string) (agent.Caption, error) {
+func (s *Server) captionUpload(ctx context.Context, email string, body []byte, contentType string) (agent.Caption, error) {
+	// An admin may pin a user's vision model; the operator default would send their image to a model they were moved off.
+	var tiers model.TierMap
+	if s.auth != nil {
+		u, err := s.auth.Users.LookupCached(ctx, email)
+		if err != nil {
+			return agent.Caption{}, fmt.Errorf("load uploader: %w", err)
+		}
+		tiers = s.effectiveTiersFor(u)
+	}
 	cctx, cancel := context.WithTimeout(ctx, captionTimeout)
 	defer cancel()
 	// Resolve the vision-tier model through the build service so captioning
@@ -156,7 +165,7 @@ func (s *Server) captionUpload(ctx context.Context, body []byte, contentType str
 	// model (LLM_MODEL), exactly like the editor/utility tiers. A missing
 	// factory (tests) or unresolvable tier yields an error, which the caller
 	// logs as a warning — the upload still succeeds without alt-text.
-	llm, _, err := s.build.LLMForTier(cctx, model.TierMap{}, model.TierVision)
+	llm, _, err := s.build.LLMForTier(cctx, tiers, model.TierVision)
 	if err != nil {
 		return agent.Caption{}, fmt.Errorf("resolve vision model: %w", err)
 	}
