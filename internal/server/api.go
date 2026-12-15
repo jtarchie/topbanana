@@ -110,6 +110,9 @@ func (s *Server) apiHandler(c *echo.Context, slug, name string) error {
 		}
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
+	if c.Get(pathMountKey) != nil {
+		stripAdminCredentials(req.Headers)
+	}
 
 	if meta.TurnstileSecret != "" && !isAPISafeMethod(req.Method) {
 		err = checkTurnstile(ctx, meta.TurnstileSecret, &req)
@@ -311,6 +314,16 @@ func buildSandboxRequest(r *http.Request, name string) (sandbox.Request, error) 
 	}
 
 	return req, nil
+}
+
+// adminCredentialHeaders are what a browser attaches on its own to an admin-origin request: on /s and /sp that is the platform session, never the tenant's.
+var adminCredentialHeaders = []string{"cookie", "authorization", "proxy-authorization"}
+
+// Path mounts only: on the site's own host these headers belong to the site (host-only __Host- cookies never reach it), and bearer callers of a public API need Authorization.
+func stripAdminCredentials(headers map[string]string) {
+	for _, k := range adminCredentialHeaders {
+		delete(headers, k)
+	}
 }
 
 // firstValues collapses a url.Values-style map (each key has 0+ values) to a
