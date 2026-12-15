@@ -8,7 +8,8 @@ import (
 )
 
 // No ambient cookie authority on these (bearer, signed path, or tenant /api with its own checkAPIOrigin), so cross-origin callers must keep working.
-var adminOriginExempt = []string{"/oauth/token", "/oauth/register", "/mcp/", "/upload/ticket/", "/s/", "/sp/"}
+// An entry ending in "/" is a prefix and needs a segment after it; any other entry is one exact path. Never collapse the two: "/upload/ticket" exactly is the session-authenticated upload to a site named "ticket".
+var adminOriginExempt = []string{"/oauth/token", "/oauth/register", "/mcp", "/mcp/", "/upload/ticket/", "/s/", "/sp/"}
 
 // The Lax session cookie rides a sibling tenant subdomain's form POST, so the cookie alone never proves the admin UI sent a mutation.
 func adminOriginGuard() echo.MiddlewareFunc {
@@ -45,8 +46,12 @@ func sameOriginRequest(r *http.Request) bool {
 }
 
 func adminOriginExemptPath(p string) bool {
-	for _, prefix := range adminOriginExempt {
-		if p == strings.TrimSuffix(prefix, "/") || strings.HasPrefix(p, prefix) {
+	for _, entry := range adminOriginExempt {
+		if strings.HasSuffix(entry, "/") {
+			if len(p) > len(entry) && strings.HasPrefix(p, entry) {
+				return true
+			}
+		} else if p == entry {
 			return true
 		}
 	}
