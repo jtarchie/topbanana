@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -68,16 +69,7 @@ func TestEventsStream_EndsOnSessionRevokeAndDisable(t *testing.T) {
 				t.Fatalf("status = %d", resp.StatusCode)
 			}
 
-			frames := make(chan string, 16)
-			go func() {
-				defer close(frames)
-				sc := bufio.NewScanner(resp.Body)
-				for sc.Scan() {
-					if strings.HasPrefix(sc.Text(), "data:") {
-						frames <- sc.Text()
-					}
-				}
-			}()
+			frames := sseFrames(resp.Body)
 			r.s.events.Emit(slug, events.Event{Type: events.TypeFunction, Message: "BEFORE"})
 			waitFrame(t, frames, "BEFORE")
 
@@ -90,6 +82,20 @@ func TestEventsStream_EndsOnSessionRevokeAndDisable(t *testing.T) {
 			}
 		})
 	}
+}
+
+func sseFrames(body io.Reader) <-chan string {
+	frames := make(chan string, 16)
+	go func() {
+		defer close(frames)
+		sc := bufio.NewScanner(body)
+		for sc.Scan() {
+			if strings.HasPrefix(sc.Text(), "data:") {
+				frames <- sc.Text()
+			}
+		}
+	}()
+	return frames
 }
 
 func waitFrame(t *testing.T, frames <-chan string, want string) {
