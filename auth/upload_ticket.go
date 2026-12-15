@@ -28,14 +28,17 @@ const (
 type uploadTicketClaims struct {
 	Slug     string `json:"slug"`
 	MaxBytes int64  `json:"max_bytes"`
+	// Generation is the account's User.Generation at mint; see mcpClaims.
+	Generation string `json:"gen,omitempty"`
 	jwt.RegisteredClaims
 }
 
-// MintUploadTicket signs a ticket authorizing email to upload assets to slug
-// (each capped at maxBytes) until it expires. secret is the HMAC signing key
+// MintUploadTicket signs a ticket authorizing email, under the account's
+// generation, to upload assets to slug (each capped at maxBytes) until it
+// expires. secret is the HMAC signing key
 // (--mcp-secret); an empty secret is a configuration error because it would
 // make every ticket forgeable.
-func MintUploadTicket(secret, email, slug string, ttl time.Duration, maxBytes int64) (string, error) {
+func MintUploadTicket(secret, email, slug, generation string, ttl time.Duration, maxBytes int64) (string, error) {
 	if secret == "" {
 		return "", errors.New("auth: mcp secret not configured")
 	}
@@ -48,8 +51,9 @@ func MintUploadTicket(secret, email, slug string, ttl time.Duration, maxBytes in
 	}
 	now := time.Now()
 	claims := uploadTicketClaims{
-		Slug:     slug,
-		MaxBytes: maxBytes,
+		Slug:       slug,
+		MaxBytes:   maxBytes,
+		Generation: generation,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   email,
 			Audience:  jwt.ClaimStrings{uploadTicketAudience},
@@ -66,11 +70,13 @@ func MintUploadTicket(secret, email, slug string, ttl time.Duration, maxBytes in
 }
 
 // UploadTicket is a validated upload ticket's claims: the owner email, the
-// target slug, and the per-file size cap.
+// target slug, the per-file size cap, and the generation the accepting side
+// must still find on the account.
 type UploadTicket struct {
-	Email    string
-	Slug     string
-	MaxBytes int64
+	Email      string
+	Slug       string
+	MaxBytes   int64
+	Generation string
 }
 
 // ParseUploadTicket validates a ticket's HMAC signature, audience, and expiry
@@ -95,5 +101,5 @@ func ParseUploadTicket(secret, token string) (UploadTicket, error) {
 	if claims.Subject == "" || claims.Slug == "" {
 		return UploadTicket{}, errors.New("auth: invalid upload ticket")
 	}
-	return UploadTicket{Email: claims.Subject, Slug: claims.Slug, MaxBytes: claims.MaxBytes}, nil
+	return UploadTicket{Email: claims.Subject, Slug: claims.Slug, MaxBytes: claims.MaxBytes, Generation: claims.Generation}, nil
 }
