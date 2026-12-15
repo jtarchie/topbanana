@@ -393,7 +393,7 @@ func (s *adminController) adminUserSetDisabledHandler(c *echo.Context) error {
 	}
 	// Disabling drops active sessions so the next request from that user can't
 	// slip through on a still-warm cookie.
-	revokeErr := s.auth.Sessions.RevokeAllForUser(ctx, email)
+	revokeErr := s.revokeAllFor(ctx, email)
 	if revokeErr != nil {
 		// Best-effort: the disable already stuck; surface the partial success
 		// in the flash so the operator knows.
@@ -432,7 +432,7 @@ func (s *adminController) adminUserRevokeSessionsHandler(c *echo.Context) error 
 	if email == "" {
 		return notFound()
 	}
-	err := s.auth.Sessions.RevokeAllForUser(c.Request().Context(), email)
+	err := s.revokeAllFor(c.Request().Context(), email)
 	if err != nil {
 		return httpErr(http.StatusInternalServerError, "revoke sessions", err)
 	}
@@ -508,7 +508,7 @@ func (s *adminController) adminUserDeleteHandler(c *echo.Context) error {
 		slog.Error("admin.user.delete.share_revoke_failed", "email", email, "err", sweepErr)
 	}
 
-	revokeErr := s.auth.Sessions.RevokeAllForUser(ctx, email)
+	revokeErr := s.revokeAllFor(ctx, email)
 	if revokeErr != nil {
 		slog.Warn("admin.user.delete.session_revoke_failed", "email", email, "err", revokeErr)
 	}

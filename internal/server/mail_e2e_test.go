@@ -223,12 +223,7 @@ func TestMCP_MailTools(t *testing.T) {
 	slug := freshSlug(t)
 	const owner = "mail-mcp@example.com"
 	ms := mail.New(st, mail.Options{Prefix: store.MailPrefix + storetest.FreshSlug(t, "mailmcp") + "/"})
-	srv, authBlobs, _ := buildMCPTestServer(t, st, slug, owner, func(d *server.Deps) { d.Mail = ms })
-	seedUser(t, authBlobs, owner)
-	seedUser(t, authBlobs, "mail-mcp-other@example.com")
-	session := connectMCP(t, srv, owner)
-	other := connectMCP(t, srv, "mail-mcp-other@example.com")
-
+	// Seeded before boot: once the server wires its route check, Deliver drops mail for a site with mail off.
 	err := ms.Deliver(context.Background(), []mailstore.Message{{
 		Tenant: slug, Inbox: "hello", Domain: slug + ".localhost", ReceivedAt: time.Now(),
 		From: "x@sender.test", Subject: "Confirm your email", Raw: []byte("Subject: Confirm your email\r\n\r\nclick https://x.test/c"),
@@ -236,6 +231,11 @@ func TestMCP_MailTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	srv, authBlobs, _ := buildMCPTestServer(t, st, slug, owner, func(d *server.Deps) { d.Mail = ms })
+	seedUser(t, authBlobs, owner)
+	seedUser(t, authBlobs, "mail-mcp-other@example.com")
+	session := connectMCP(t, srv, owner)
+	other := connectMCP(t, srv, "mail-mcp-other@example.com")
 	list, _ := ms.List(context.Background(), slug, "", 1)
 
 	if res := callTool(t, other, "list_mail", map[string]any{"slug": slug}); !res.IsError {
@@ -367,5 +367,58 @@ func TestMail_RestoreKeepsSuperAdminGrant(t *testing.T) {
 	}
 	if _, _, on := r.srv.MailRoute(slug + ".localhost"); on {
 		t.Error("restored snapshot re-opened mail routing")
+	}
+}
+
+// TestMail_RcptBeforeDeleteIsNotDelivered: a session that passed RCPT before the site was deleted must not land mail the slug's next owner reads.
+func TestMail_RcptBeforeDeleteIsNotDelivered(t *testing.T) {
+	const owner = "mail-inflight@test"
+	slug := "mailgone-" + freshSlug(t)
+	r := newMailRig(t, slug, owner, build.SiteMeta{MailEnabled: true})
+	ownerCookie := r.session(t, owner, auth.RoleAdmin)
+
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	smtpSrv := smtpd.NewGoSMTP(smtpd.Config{
+		Hostname: "mx.localhost",
+		Resolve: func(domain string) (smtpd.Route, bool) {
+			s, ttl, ok := r.srv.MailRoute(domain)
+			return smtpd.Route{Tenant: s, TTL: ttl}, ok
+		},
+	}, r.mail)
+	go func() { _ = smtpSrv.Serve(l) }()
+	t.Cleanup(func() { _ = smtpSrv.Shutdown(context.Background()) })
+
+	c, err := smtp.Dial(l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	err = c.Mail("sender@elsewhere.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = c.Rcpt("inflight@" + slug + ".localhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp := postForm(t, r.base, "/apps/"+slug, ownerCookie, url.Values{"_method": {"DELETE"}, "confirm": {slug}})
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		t.Fatalf("delete site: %d", resp.StatusCode)
+	}
+
+	w, err := c.Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.WriteString(w, "Subject: sent-after-delete\r\n\r\nsecret body for old owner\r\n")
+	_ = w.Close()
+
+	if left, _ := r.mail.List(context.Background(), slug, "", 10); len(left) != 0 {
+		t.Fatalf("mail accepted before the delete landed after it: %d message(s)", len(left))
 	}
 }

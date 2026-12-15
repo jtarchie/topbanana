@@ -114,6 +114,8 @@ func (r *siteRegistry) rebuildIndexes(ctx context.Context) error {
 			idx[d] = slug
 		}
 	}
+	// Logged before publishing: once installed, markSlug/setOwner write these maps under r.mu.
+	slog.Info("site_index.rebuilt", "domains", len(idx), "slugs", len(slugs), "owners", len(owners), "shared", len(collabs), "private", len(privates))
 	r.mu.Lock()
 	r.domainIndex = idx
 	r.slugIndex = slugs
@@ -123,7 +125,6 @@ func (r *siteRegistry) rebuildIndexes(ctx context.Context) error {
 	r.isolatedIndex = isolated
 	r.mailIndex = mails
 	r.mu.Unlock()
-	slog.Info("site_index.rebuilt", "domains", len(idx), "slugs", len(slugs), "owners", len(owners), "shared", len(collabs), "private", len(privates))
 	return nil
 }
 
