@@ -829,7 +829,7 @@ func (s *sitesController) buildHandler(c *echo.Context) error {
 	tiers := s.effectiveTiersFor(user)
 
 	slog.Info("build.start", "slug", slug, "template", tmpl.ID, "attachments", len(attachments), "owner", owner, "tiers", tiers)
-	return s.startBuild(c, build.Params{
+	err = s.startBuild(c, build.Params{
 		Slug:         slug,
 		Prompt:       prompt,
 		LogKey:       "build",
@@ -839,6 +839,17 @@ func (s *sitesController) buildHandler(c *echo.Context) error {
 		OwnerID:      owner,
 		Tiers:        tiers,
 	})
+	// A burst passes the pre-check together; give back the slug a refused run claimed, or it sits empty on a MaxApps slot.
+	var he *echo.HTTPError
+	if errors.As(err, &he) && he.Code == http.StatusTooManyRequests {
+		ctx := c.Request().Context()
+		_, derr := s.deleteApp(ctx, slug)
+		if derr != nil {
+			slog.Error("build.cap_rollback_failed", "slug", slug, "err", derr)
+		}
+		s.registry.rebuildIndexesLogging(ctx)
+	}
+	return err
 }
 
 // claimSlug is the one slug minter: check-then-claim under createMu plus a create-only sidecar, so neither a same-slug race nor a quota burst gets two winners.

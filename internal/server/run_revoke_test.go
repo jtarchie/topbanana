@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -146,5 +147,48 @@ func TestBuild_RunCapRefusesBeforeMintingASite(t *testing.T) {
 		if err != nil || len(files) != 0 {
 			t.Fatalf("refused build left %v (%v)", files, err)
 		}
+	}
+}
+
+// TestBuild_RunCapUnderBurst: the audit's repro is a parallel burst, which can pass the pre-check together; every refusal must still leave no site behind.
+func TestBuild_RunCapUnderBurst(t *testing.T) {
+	const dave = "dave-runs@test"
+	rig, _, base := newRunRig(t, &loopingRunner{}, freshSlug(t), dave)
+	cookie := rig.session(t, dave, auth.RoleAdmin)
+	t.Cleanup(func() {
+		_ = postForm(t, base, "/account/sessions", cookie, url.Values{"_method": {"DELETE"}}).Body.Close()
+	})
+	const n = 8
+	slugs := make([]string, n)
+	codes := make([]int, n)
+	for i := range slugs {
+		slugs[i] = freshSlug(t)
+		cleanupSlug(t, context.Background(), rig.store, snapshot.New(rig.store, 0), slugs[i])
+	}
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			resp := postForm(t, base, "/build", cookie, url.Values{"prompt": {"a site"}, "slug": {slugs[i]}})
+			_ = resp.Body.Close()
+			codes[i] = resp.StatusCode
+		})
+	}
+	wg.Wait()
+	started := 0
+	for i, code := range codes {
+		switch code {
+		case http.StatusSeeOther:
+			started++
+		case http.StatusTooManyRequests:
+			files, err := rig.store.List(context.Background(), slugs[i])
+			if err != nil || len(files) != 0 {
+				t.Errorf("refused build %s left %v (%v)", slugs[i], files, err)
+			}
+		default:
+			t.Errorf("build %d: %d", i, code)
+		}
+	}
+	if started > build.MaxRunsPerUser {
+		t.Fatalf("%d runs started, cap is %d", started, build.MaxRunsPerUser)
 	}
 }
