@@ -137,25 +137,19 @@ func TestSandbox_EvalStripped(t *testing.T) {
 }
 
 func TestSandbox_RateLimitedEventually(t *testing.T) {
-	src := `module.exports = function () { return response.text("ok"); };`
 	m := New(Config{RPS: 1, RPSBurst: 1})
-	ctx := context.Background()
-	// First call should succeed.
-	_, err := m.Invoke(ctx, "s", InvokeRequest{Name: "f", Source: src})
-	if err != nil {
-		t.Fatalf("first invoke: %v", err)
+	if !m.Allow("s", "f") {
+		t.Fatal("first call refused")
 	}
-	// Spam until we see a rate-limit error.
 	var saw bool
 	for range 5 {
-		_, err = m.Invoke(ctx, "s", InvokeRequest{Name: "f", Source: src})
-		if errors.Is(err, ErrRateLimit) {
+		if !m.Allow("s", "f") {
 			saw = true
 			break
 		}
 	}
 	if !saw {
-		t.Fatal("expected rate limit error after burst exhausted")
+		t.Fatal("expected rate limit after burst exhausted")
 	}
 }
 

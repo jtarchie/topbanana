@@ -145,6 +145,10 @@ func (s *Server) apiHandler(c *echo.Context, slug, name string) error {
 // won the race), the whole handler is re-run with the freshly-loaded snapshot
 // up to maxCASRetries times before surfacing 503 via ErrConflict.
 func (s *Server) invokeWithCAS(ctx context.Context, slug, name, src string, req sandbox.Request, logFn sandbox.LogFn) (sandbox.Response, error) {
+	// Before the state load so a 429 is cheap, and once per request so CAS retries don't spend the visitor's budget. Callers have already found the function, so made-up names never mint a limiter entry.
+	if !s.sandbox.Allow(slug, name) {
+		return sandbox.Response{}, sandbox.ErrRateLimit
+	}
 	if s.state == nil {
 		// No state backend wired: invoke stateless. Brochure paths and unit
 		// tests both rely on this branch.

@@ -108,24 +108,24 @@ var (
 type LogFn func(level, line string)
 
 // InvokeRequest bundles the per-call inputs to Invoke. slug stays a separate
-// argument because it scopes the rate limiter together with Name.
+// argument, the same key Allow takes.
 type InvokeRequest struct {
-	Name     string          // handler name — rate-limit key and compile label
+	Name     string          // handler name — compile label
 	Source   string          // JS module source to compile and run
 	Request  Request         // the HTTP-ish request handed to the handler
 	Snapshot *state.Snapshot // when non-nil, exposes a mutable kv.* global
 	Log      LogFn           // console.log sink; may be nil
 }
 
-// Invoke compiles and runs in.Source against in.Request. slug and in.Name scope
-// the rate limiter so a hot site can't starve others. If in.Snapshot is
-// non-nil, the handler gets a `kv.*` global that mutates it; the caller is
-// responsible for persisting via state.Store.Save afterwards.
-func (m *Manager) Invoke(ctx context.Context, slug string, in InvokeRequest) (Response, error) {
-	if !m.lim.allow(slug, in.Name) {
-		return Response{}, ErrRateLimit
-	}
+// Allow charges the (slug, name) rate limiter and reports whether the call may run. Separate from Invoke so the caller can refuse before loading state, which is the expensive part.
+func (m *Manager) Allow(slug, name string) bool { return m.lim.allow(slug, name) }
 
+// Invoke compiles and runs in.Source against in.Request. It does not rate
+// limit: the caller charges Allow once per request, before its state load and
+// outside any CAS retry. If in.Snapshot is non-nil, the handler gets a `kv.*`
+// global that mutates it; the caller is responsible for persisting via
+// state.Store.Save afterwards.
+func (m *Manager) Invoke(ctx context.Context, slug string, in InvokeRequest) (Response, error) {
 	prog, err := goja.Compile(in.Name, in.Source, false)
 	if err != nil {
 		return Response{}, fmt.Errorf("%w: %s", ErrCompile, err.Error())
