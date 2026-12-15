@@ -279,9 +279,14 @@ func validateFunctionPathName(name string) error {
 // maxAPIBodyBytes; individual form fields and top-level JSON string values
 // are capped at maxAPIFieldBytes. Over-cap requests return errAPIPayloadTooLarge.
 func buildSandboxRequest(r *http.Request, name string) (sandbox.Request, error) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxAPIBodyBytes+1))
-	if err != nil {
-		return sandbox.Request{}, fmt.Errorf("read body: %w", err)
+	// Safe methods skip Turnstile and the origin check, so they must not carry input either: a scripted GET with a form body otherwise stores what a POST would be refused.
+	var body []byte
+	if !isAPISafeMethod(r.Method) {
+		var err error
+		body, err = io.ReadAll(io.LimitReader(r.Body, maxAPIBodyBytes+1))
+		if err != nil {
+			return sandbox.Request{}, fmt.Errorf("read body: %w", err)
+		}
 	}
 	if len(body) > maxAPIBodyBytes {
 		return sandbox.Request{}, fmt.Errorf("%w: body exceeds %d bytes", errAPIPayloadTooLarge, maxAPIBodyBytes)
