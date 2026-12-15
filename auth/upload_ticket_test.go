@@ -75,7 +75,7 @@ func TestParseUploadTicketRejections(t *testing.T) {
 // though both are signed with the same secret.
 func TestUploadTicketAudienceSeparation(t *testing.T) {
 	t.Parallel()
-	mcpTok, err := MintMCPToken(testSecret, "a@b.com", "", MCPTokenTTL)
+	mcpTok, err := MintMCPToken(testSecret, "a@b.com", "", "", MCPTokenTTL)
 	if err != nil {
 		t.Fatalf("mint mcp: %v", err)
 	}

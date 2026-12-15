@@ -48,6 +48,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 	"github.com/labstack/echo/v5/middleware"
+	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
 
 	"github.com/jtarchie/topbanana/auth"
 	"github.com/jtarchie/topbanana/auth/blob"
@@ -573,6 +574,36 @@ func (s *Server) RevokeClient(ctx context.Context, id string) error {
 	return s.st.revokeClient(ctx, id)
 }
 
+// errClientLookup is a store failure while checking a bearer's client: not
+// ErrInvalidToken, which would send a working client off to re-authorize
+// over a blip.
+var errClientLookup = errors.New("oauth: client lookup failed")
+
+// Verifier wraps the bearer verifier so a token stops working the moment the
+// client it was issued to is revoked, not when it expires. One uncached store
+// read per request, for the same reason client() is uncached.
+func (s *Server) Verifier(next mcpauth.TokenVerifier) mcpauth.TokenVerifier {
+	return func(ctx context.Context, token string, r *http.Request) (*mcpauth.TokenInfo, error) {
+		info, err := next(ctx, token, r)
+		if err != nil {
+			return nil, err //nolint:wrapcheck
+		}
+		id := auth.MCPTokenClientID(info)
+		// ponytail: tokens minted before client_id was stamped carry none and pass; refuse "" once MCPTokenTTL has passed since this shipped.
+		if id == "" {
+			return info, nil
+		}
+		_, registered, err := s.st.client(ctx, id)
+		if err != nil {
+			return nil, errClientLookup
+		}
+		if !registered {
+			return nil, mcpauth.ErrInvalidToken
+		}
+		return info, nil
+	}
+}
+
 // --- well-known metadata ----------------------------------------------------
 
 func (s *Server) protectedResourceHandler(c *echo.Context) error {
@@ -822,7 +853,7 @@ func (s *Server) grant(c *echo.Context, email, clientID, family, refresh, gen st
 	if !registered {
 		return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
 	}
-	token, err := auth.MintMCPToken(s.cfg.Secret, email, gen, auth.MCPTokenTTL)
+	token, err := auth.MintMCPToken(s.cfg.Secret, email, gen, clientID, auth.MCPTokenTTL)
 	if err != nil {
 		return mcpRespJSON(c, http.StatusInternalServerError, map[string]string{"error": "server_error"})
 	}

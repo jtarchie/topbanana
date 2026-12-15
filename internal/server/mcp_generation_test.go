@@ -25,7 +25,7 @@ func TestMCP_BearerRefusedAfterGenerationChanges(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Generation: %v", err)
 		}
-		token, err := auth.MintMCPToken(mcpTestSecret, email, gen, auth.MCPTokenTTL)
+		token, err := auth.MintMCPToken(mcpTestSecret, email, gen, "", auth.MCPTokenTTL)
 		if err != nil {
 			t.Fatalf("mint: %v", err)
 		}

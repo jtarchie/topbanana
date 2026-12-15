@@ -11,7 +11,7 @@ import (
 const testMCPSecret = "test-mcp-secret-please-ignore"
 
 func TestMintAndVerifyMCPToken_RoundTrip(t *testing.T) {
-	token, err := MintMCPToken(testMCPSecret, "  User@Example.com ", "", time.Hour)
+	token, err := MintMCPToken(testMCPSecret, "  User@Example.com ", "", "", time.Hour)
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
@@ -35,18 +35,18 @@ func TestMintAndVerifyMCPToken_RoundTrip(t *testing.T) {
 }
 
 func TestMintMCPToken_RequiresSecretAndEmail(t *testing.T) {
-	_, err := MintMCPToken("", "a@b.com", "", time.Hour)
+	_, err := MintMCPToken("", "a@b.com", "", "", time.Hour)
 	if err == nil {
 		t.Fatal("expected error for empty secret")
 	}
-	_, err = MintMCPToken(testMCPSecret, "   ", "", time.Hour)
+	_, err = MintMCPToken(testMCPSecret, "   ", "", "", time.Hour)
 	if err == nil {
 		t.Fatal("expected error for empty email")
 	}
 }
 
 func TestMCPTokenVerifier_RejectsExpired(t *testing.T) {
-	token, err := MintMCPToken(testMCPSecret, "a@b.com", "", -time.Minute)
+	token, err := MintMCPToken(testMCPSecret, "a@b.com", "", "", -time.Minute)
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
@@ -57,7 +57,7 @@ func TestMCPTokenVerifier_RejectsExpired(t *testing.T) {
 }
 
 func TestMCPTokenVerifier_RejectsBadSignature(t *testing.T) {
-	token, err := MintMCPToken(testMCPSecret, "a@b.com", "", time.Hour)
+	token, err := MintMCPToken(testMCPSecret, "a@b.com", "", "", time.Hour)
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
