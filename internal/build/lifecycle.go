@@ -19,6 +19,13 @@ var ErrBusy = errors.New("a build is already in progress for this site")
 // ErrRetired refuses a run on a deleted slug: the delete's own sweep and index rebuild are not done, so its old collaborators still pass access checks.
 var ErrRetired = errors.New("this site has been deleted")
 
+// ErrTooManyRuns caps one user's concurrent runs: each is its own model loop, and nothing else bounds a burst of POST /build across fresh slugs.
+var ErrTooManyRuns = errors.New("too many builds in progress for your account; wait for one to finish")
+
+// MaxRunsPerUser is the concurrent-run cap per initiating user.
+// ponytail: a flat constant, and no token/dollar budget at all; a per-user spend budget needs a product call on limits and billing, upgrade path is a quotas field checked here beside the count.
+const MaxRunsPerUser = 3
+
 // retireWait bounds Retire; a run past it still cannot write, since its ctx is cancelled and its epoch is stale.
 const retireWait = 10 * time.Second
 
@@ -31,7 +38,10 @@ type siteRun struct {
 // claimRun reserves slug atomically, because a status read before Start let concurrent edits both pass.
 func (svc *Service) claimRun(slug, user string) (context.Context, uint64, func(), error) {
 	for attempt := 0; ; attempt++ {
-		ctx, epoch, release, prev := svc.tryClaimRun(slug, user)
+		ctx, epoch, release, prev, err := svc.tryClaimRun(slug, user)
+		if err != nil {
+			return nil, 0, nil, err
+		}
 		if release != nil {
 			return ctx, epoch, release, nil
 		}
@@ -50,14 +60,17 @@ func (svc *Service) claimRun(slug, user string) (context.Context, uint64, func()
 	}
 }
 
-func (svc *Service) tryClaimRun(slug, user string) (context.Context, uint64, func(), *siteRun) {
+func (svc *Service) tryClaimRun(slug, user string) (context.Context, uint64, func(), *siteRun, error) {
 	svc.lifeMu.Lock()
 	defer svc.lifeMu.Unlock()
 	if svc.tombs[slug] {
-		return nil, 0, nil, nil
+		return nil, 0, nil, nil, nil
 	}
 	if prev := svc.runs[slug]; prev != nil {
-		return nil, 0, nil, prev
+		return nil, 0, nil, prev, nil
+	}
+	if svc.runsByLocked(user) >= MaxRunsPerUser {
+		return nil, 0, nil, nil, ErrTooManyRuns
 	}
 	if svc.runs == nil {
 		svc.runs = map[string]*siteRun{}
@@ -75,7 +88,31 @@ func (svc *Service) tryClaimRun(slug, user string) (context.Context, uint64, fun
 		svc.lifeMu.Unlock()
 		close(r.done)
 	}
-	return ctx, svc.epochs[slug], release, nil
+	return ctx, svc.epochs[slug], release, nil, nil
+}
+
+// CheckRunCap lets a caller refuse before it mints anything, e.g. /build before claimSlug; Start re-checks under the lock.
+func (svc *Service) CheckRunCap(user string) error {
+	svc.lifeMu.Lock()
+	defer svc.lifeMu.Unlock()
+	if svc.runsByLocked(user) >= MaxRunsPerUser {
+		return ErrTooManyRuns
+	}
+	return nil
+}
+
+// runsByLocked counts user's runs; an empty user (auth off) is never capped.
+func (svc *Service) runsByLocked(user string) int {
+	if user == "" {
+		return 0
+	}
+	n := 0
+	for _, r := range svc.runs {
+		if r.user == user {
+			n++
+		}
+	}
+	return n
 }
 
 // Epoch names the slug's incarnation; a change between read and write-back means the site was deleted.

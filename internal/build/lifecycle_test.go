@@ -225,3 +225,35 @@ func TestCreateMeta_OneWinner(t *testing.T) {
 		t.Fatalf("owner = %q, want alice@test", got)
 	}
 }
+
+// TestStart_CapsConcurrentRunsPerUser: one user's burst across fresh slugs must not open unbounded model loops.
+func TestStart_CapsConcurrentRunsPerUser(t *testing.T) {
+	t.Parallel()
+	st := minioStoreForBuild(t)
+	tracker := events.NewTracker()
+	t.Cleanup(tracker.Close)
+	svc := NewWithConfig(Config{Store: st, Events: tracker, Runner: &scriptedRunner{runDelay: time.Minute}})
+	start := func(user string) error {
+		slug := buildSlug(t)
+		cleanupSlug(t, st, slug)
+		return svc.Start(Params{Slug: slug, Prompt: "p", LogKey: "edit", User: user})
+	}
+	t.Cleanup(func() { svc.CancelUserRuns("a@test"); svc.CancelUserRuns("b@test") })
+	for i := range MaxRunsPerUser {
+		err := start("a@test")
+		if err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+	}
+	err := start("a@test")
+	if !errors.Is(err, ErrTooManyRuns) {
+		t.Fatalf("run past the cap = %v, want ErrTooManyRuns", err)
+	}
+	if !errors.Is(svc.CheckRunCap("a@test"), ErrTooManyRuns) {
+		t.Fatal("CheckRunCap disagrees with Start")
+	}
+	err = start("b@test")
+	if err != nil {
+		t.Fatalf("another user is not capped by a@test: %v", err)
+	}
+}

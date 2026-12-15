@@ -385,6 +385,9 @@ func (s *Server) effectiveTiersFor(user *auth.User) model.TierMap {
 func (s *Server) startBuild(c *echo.Context, p build.Params) error {
 	p.User = auth.NormalizeEmail(callerEmail(c))
 	err := s.build.Start(p)
+	if errors.Is(err, build.ErrTooManyRuns) {
+		return echo.NewHTTPError(http.StatusTooManyRequests, err.Error())
+	}
 	if err != nil {
 		return echo.NewHTTPError(http.StatusConflict, err.Error())
 	}
@@ -803,6 +806,11 @@ func (s *sitesController) buildHandler(c *echo.Context) error {
 	if user != nil {
 		owner = user.Email
 	}
+	// Before claimSlug: a refusal after it would leave an empty site holding a MaxApps slot.
+	err = s.build.CheckRunCap(auth.NormalizeEmail(owner))
+	if err != nil {
+		return echo.NewHTTPError(http.StatusTooManyRequests, err.Error())
+	}
 	// templates.Get falls back to byID[defaultID]; init() panics if that's
 	// missing, so tmpl is non-nil at runtime.
 	slug, err := s.claimSlug(c.Request().Context(), strings.TrimSpace(c.FormValue("slug")), user, tmpl.ID) //nolint:nilaway // see comment.
@@ -839,6 +847,7 @@ func (s *Server) claimSlug(ctx context.Context, requested string, user *auth.Use
 	if err != nil {
 		return "", err
 	}
+	// ponytail: --default-max-apps defaults to 0 (unlimited), so an invited user can mint sites without bound; picking a finite default is a product call on plan limits, upgrade path is a nonzero default in cmd/topbanana plus a note in the invite flow (audit, low).
 	if s.auth != nil {
 		quotaErr := quotas.CheckMaxApps(user, s.registry.countAppsFor(owner), s.quotaDefaults)
 		if quotaErr != nil {

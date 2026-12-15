@@ -119,3 +119,32 @@ func TestRevoke_CancelsTheUsersRuns(t *testing.T) {
 		})
 	}
 }
+
+// TestBuild_RunCapRefusesBeforeMintingASite: a capped /build answers 429 and leaves no empty site holding a slug.
+func TestBuild_RunCapRefusesBeforeMintingASite(t *testing.T) {
+	const carol = "carol-runs@test"
+	rig, _, base := newRunRig(t, &loopingRunner{}, freshSlug(t), carol)
+	cookie := rig.session(t, carol, auth.RoleAdmin)
+	t.Cleanup(func() {
+		_ = postForm(t, base, "/account/sessions", cookie, url.Values{"_method": {"DELETE"}}).Body.Close()
+	})
+	for i := range build.MaxRunsPerUser + 1 {
+		slug := freshSlug(t)
+		cleanupSlug(t, context.Background(), rig.store, snapshot.New(rig.store, 0), slug)
+		resp := postForm(t, base, "/build", cookie, url.Values{"prompt": {"a site"}, "slug": {slug}})
+		_ = resp.Body.Close()
+		if i < build.MaxRunsPerUser {
+			if resp.StatusCode != http.StatusSeeOther {
+				t.Fatalf("build %d: %d", i, resp.StatusCode)
+			}
+			continue
+		}
+		if resp.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("build past the cap: %d, want 429", resp.StatusCode)
+		}
+		files, err := rig.store.List(context.Background(), slug)
+		if err != nil || len(files) != 0 {
+			t.Fatalf("refused build left %v (%v)", files, err)
+		}
+	}
+}
