@@ -39,7 +39,7 @@ func TestVerifyPKCE(t *testing.T) {
 // on its own in the handler tests.
 func mustNewCode(t *testing.T, st *mcpOAuthState, ctx context.Context) string {
 	t.Helper()
-	code, err := st.newCode(ctx, "user@example.com", "client-1", "https://cb", "challenge")
+	code, err := st.newCode(ctx, "user@example.com", "client-1", "https://cb", "challenge", "")
 	if err != nil {
 		t.Fatalf("newCode: %v", err)
 	}

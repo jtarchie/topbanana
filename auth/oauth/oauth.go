@@ -153,6 +153,9 @@ type mcpAuthCode struct {
 	RedirectURI   string    `json:"redirect_uri"`
 	CodeChallenge string    `json:"code_challenge"`
 	Expires       time.Time `json:"expires"`
+	// Generation is the account's at approval; redemption under any other
+	// means a sign-out-everywhere came in between, so the code is dead too.
+	Generation string `json:"gen,omitempty"`
 	// Consumed marks a code that has been redeemed. Written by the winning
 	// compare-and-set in takeCode, which is what makes redemption single use
 	// across instances; the delete that follows is only cleanup. A record
@@ -380,7 +383,7 @@ var ErrClientNotFound = errors.New("oauth: client not found")
 // but silently breaks single use: if instance A issues, B redeems, and the
 // request retries onto A, A's map still says yes and mints a second token. A
 // cache whose staleness grants access isn't a cache.
-func (st *mcpOAuthState) newCode(ctx context.Context, email, clientID, redirectURI, challenge string) (string, error) {
+func (st *mcpOAuthState) newCode(ctx context.Context, email, clientID, redirectURI, challenge, gen string) (string, error) {
 	code := mcpRandomToken()
 	body, err := json.Marshal(mcpAuthCode{
 		Email:         email,
@@ -388,6 +391,7 @@ func (st *mcpOAuthState) newCode(ctx context.Context, email, clientID, redirectU
 		RedirectURI:   redirectURI,
 		CodeChallenge: challenge,
 		Expires:       time.Now().Add(mcpAuthCodeTTL),
+		Generation:    gen,
 	})
 	if err != nil {
 		return "", fmt.Errorf("oauth: marshal auth code: %w", err)
@@ -737,6 +741,9 @@ func (s *Server) exchangeCode(c *echo.Context) error {
 	gen, err := s.cfg.Generation(ctx, ac.Email)
 	if err != nil {
 		return s.generationErr(c, err)
+	}
+	if gen != ac.Generation {
+		return mcpRespJSON(c, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
 	}
 	return s.grant(c, ac.Email, clientID, "", "", gen)
 }

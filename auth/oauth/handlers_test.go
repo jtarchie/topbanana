@@ -148,7 +148,7 @@ func TestMCPTokenHandler_ErrorPaths(t *testing.T) {
 	clientID := registerTestClient(t, s)
 
 	seedCode := func() string {
-		code, err := s.st.newCode(context.Background(), "user@example.com", clientID, "https://cb.example/done", challenge)
+		code, err := s.st.newCode(context.Background(), "user@example.com", clientID, "https://cb.example/done", challenge, "")
 		if err != nil {
 			t.Fatalf("newCode: %v", err)
 		}
@@ -218,7 +218,7 @@ func TestMCPTokenHandler_SuccessAndReplay(t *testing.T) {
 	s := newOAuthTestServer(t)
 	verifier, challenge := pkcePair()
 	clientID := registerTestClient(t, s)
-	code, err := s.st.newCode(context.Background(), "user@example.com", clientID, "https://cb.example/done", challenge)
+	code, err := s.st.newCode(context.Background(), "user@example.com", clientID, "https://cb.example/done", challenge, "")
 	if err != nil {
 		t.Fatalf("newCode: %v", err)
 	}
@@ -462,7 +462,7 @@ func TestMCPTokenHandler_ClientIDInBasicHeader(t *testing.T) {
 	s := newOAuthTestServer(t)
 	verifier, challenge := pkcePair()
 	clientID := registerTestClient(t, s)
-	code, err := s.st.newCode(context.Background(), "user@example.com", clientID, "https://cb.example/done", challenge)
+	code, err := s.st.newCode(context.Background(), "user@example.com", clientID, "https://cb.example/done", challenge, "")
 	if err != nil {
 		t.Fatalf("newCode: %v", err)
 	}
@@ -595,7 +595,7 @@ func TestMCPTokenHandler_OnlySmallFormBodies(t *testing.T) {
 	verifier, challenge := pkcePair()
 	clientID := registerTestClient(t, s)
 	validForm := func() url.Values {
-		code, err := s.st.newCode(context.Background(), "user@example.com", clientID, "https://cb.example/done", challenge)
+		code, err := s.st.newCode(context.Background(), "user@example.com", clientID, "https://cb.example/done", challenge, "")
 		if err != nil {
 			t.Fatalf("newCode: %v", err)
 		}
@@ -630,5 +630,43 @@ func TestMCPTokenHandler_OnlySmallFormBodies(t *testing.T) {
 
 	if code := post(validForm().Encode(), "application/x-www-form-urlencoded; charset=utf-8"); code != http.StatusOK {
 		t.Errorf("ordinary token request with a charset = %d, want 200", code)
+	}
+}
+
+// Audit: a code minted before sign-out-everywhere redeemed afterwards for live tokens.
+func TestMCPAuthCode_RefusedAfterGenerationRotates(t *testing.T) {
+	s := newOAuthTestServer(t)
+	verifier, challenge := pkcePair()
+	clientID := registerTestClient(t, s)
+	query := url.Values{
+		"response_type": {"code"}, "code_challenge_method": {"S256"},
+		"code_challenge": {challenge}, "client_id": {clientID},
+		"redirect_uri": {"https://cb.example/done"},
+	}
+	mint := func() string {
+		signIn("user@example.com")
+		fields := consentFields(t, oauthGET(t, s, s.authorizeHandler, query.Encode()).Body.String())
+		rec := oauthConsentPOST(t, s, fields, map[string]string{"Origin": "https://app.example", "Sec-Fetch-Site": "same-origin"})
+		loc, err := url.Parse(rec.Header().Get("Location"))
+		if err != nil || loc.Query().Get("code") == "" {
+			t.Fatalf("consent gave no code: %d %s", rec.Code, rec.Header().Get("Location"))
+		}
+		return loc.Query().Get("code")
+	}
+	redeem := func(code string) int {
+		return oauthPOSTForm(t, s, s.tokenHandler, url.Values{
+			"grant_type": {"authorization_code"}, "code": {code},
+			"client_id": {clientID}, "redirect_uri": {"https://cb.example/done"}, "code_verifier": {verifier},
+		}).Code
+	}
+
+	setGeneration("gen-1", nil)
+	if got := redeem(mint()); got != http.StatusOK {
+		t.Fatalf("same-generation redemption = %d, want 200", got)
+	}
+	code := mint()
+	setGeneration("gen-2", nil)
+	if got := redeem(code); got != http.StatusBadRequest {
+		t.Fatalf("redemption after the generation rotated = %d, want 400", got)
 	}
 }
