@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -144,6 +145,43 @@ func TestCeremonyErrorsAreScrubbed(t *testing.T) {
 		}
 		if strings.Contains(rec.Body.String(), "_auth") || strings.Contains(rec.Body.String(), "user") {
 			t.Errorf("raw error leaked: %s", rec.Body.String())
+		}
+	}
+}
+
+// countingBody is a 1 MiB body of JSON whitespace that records how much a handler pulled.
+type countingBody struct{ n int64 }
+
+func (b *countingBody) Read(p []byte) (int, error) {
+	if b.n >= 1<<20 {
+		return 0, io.EOF
+	}
+	p = p[:min(int64(len(p)), 1<<20-b.n)]
+	for i := range p {
+		p[i] = ' '
+	}
+	b.n += int64(len(p))
+	return len(p), nil
+}
+
+func (b *countingBody) Close() error { return nil }
+
+// Audit: an anonymous 32 MiB POST to loginBegin was read in full while registerBegin stopped at the gate's cap.
+func TestCeremonyRoutesCapTheBody(t *testing.T) {
+	t.Parallel()
+	a, _, _ := enrollRig(t)
+	mux := http.NewServeMux()
+	a.MountRoutes(mux, "/auth/")
+
+	for _, route := range []string{"loginBegin", "loginFinish", "registerBegin", "registerFinish"} {
+		body := &countingBody{}
+		req := httptest.NewRequest(http.MethodPost, "/auth/passkey/"+route, nil)
+		req.Body = body
+		req.ContentLength = -1
+		req.Header.Set("Content-Type", "application/json")
+		mux.ServeHTTP(httptest.NewRecorder(), req)
+		if body.n > 2*enrollBodyLimit {
+			t.Errorf("%s read %d bytes of a 1 MiB anonymous body, want at most ~%d", route, body.n, enrollBodyLimit)
 		}
 	}
 }
