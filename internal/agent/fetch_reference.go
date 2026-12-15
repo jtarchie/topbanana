@@ -111,6 +111,7 @@ func newFetchReferenceClient() *resty.Client {
 			DialContext:         dialer.DialContext,
 			ForceAttemptHTTP2:   true,
 			TLSHandshakeTimeout: fetchReferenceRequestTimeout,
+			IdleConnTimeout:     fetchReferenceTimeout, // a client per call: idle conns must not outlive it by long
 		}).
 		SetTimeout(fetchReferenceTimeout).
 		SetHeader("User-Agent", fetchReferenceUserAgent).
