@@ -380,9 +380,11 @@ func (s *accountController) accountRemovePasskeyHandler(c *echo.Context) error {
 }
 
 // revokeAllFor is every sign-out-everywhere: sessions and MCP tokens go, and so do the user's in-flight build/edit runs, which otherwise keep calling the model and writing the site.
+// Sessions first: cancelling waits on each run, and a still-valid cookie could start a new one in that gap.
 func (s *Server) revokeAllFor(ctx context.Context, email string) error {
+	err := s.auth.Sessions.RevokeAllForUser(ctx, email)
 	s.build.CancelUserRuns(auth.NormalizeEmail(email))
-	return s.auth.Sessions.RevokeAllForUser(ctx, email) //nolint:wrapcheck // callers wrap
+	return err //nolint:wrapcheck // callers wrap
 }
 
 // revokePendingInvitesFor best-effort revokes every unconsumed invite for the
