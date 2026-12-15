@@ -77,9 +77,18 @@ func (s *Server) eventsHandler(c *echo.Context) error {
 
 	// nextID picks up where history left off so live frames continue the
 	// same monotonic sequence the client uses for Last-Event-ID.
-	// Access was checked once at connect; a collaborator removed mid-stream must stop receiving.
+	// The context user is the one cached at connect; re-read session and account so sign-out-everywhere and disable end the stream too (a lookup fault fails closed: EventSource reconnects).
 	allowed := func() bool {
-		_, err := s.authorizeSlug(c, slug)
+		email, ok := s.currentSessionEmail(c)
+		if !ok {
+			return false
+		}
+		u, err := s.auth.Users.LookupCached(c.Request().Context(), email)
+		if err != nil || u.Disabled {
+			return false
+		}
+		c.Set(userContextKey, u)
+		_, err = s.authorizeSlug(c, slug)
 		return err == nil
 	}
 	streamLiveEvents(c.Request().Context(), w, sub, len(history), flush, allowed)
