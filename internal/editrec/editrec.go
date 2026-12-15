@@ -635,7 +635,7 @@ func Read(ctx context.Context, st *store.Store, key string) (Transcript, error) 
 	if obj == nil || obj.Content == "" {
 		return Transcript{}, nil
 	}
-	payload, err := compressutil.MaybeDecompress([]byte(obj.Content))
+	payload, err := compressutil.MaybeDecompress([]byte(obj.Content), MaxTranscriptBytes)
 	if err != nil {
 		return Transcript{}, fmt.Errorf("decode transcript %s: %w", key, err)
 	}

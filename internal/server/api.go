@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v5"
+	"github.com/labstack/echo/v5/middleware"
 
 	"github.com/jtarchie/topbanana/internal/build"
 	"github.com/jtarchie/topbanana/internal/events"
@@ -29,7 +30,8 @@ type functionsController struct{ *Server }
 
 func (s *functionsController) register(g *echo.Group, owns echo.MiddlewareFunc) {
 	g.GET("/edit/:slug/function/:name", s.functionEditHandler, owns)
-	g.POST("/functions/:slug/:name/test", s.functionTestHandler, owns)
+	// Twice the /api cap: the test body arrives as a JSON string, and escaping inflates it.
+	g.POST("/functions/:slug/:name/test", s.functionTestHandler, owns, middleware.BodyLimit(2*maxAPIBodyBytes))
 }
 
 // maxCASRetries caps the number of times we'll re-run a handler after an
@@ -110,6 +112,9 @@ func (s *Server) apiHandler(c *echo.Context, slug, name string) error {
 		}
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
+	if c.Get(pathMountKey) != nil {
+		stripAdminCredentials(req.Headers)
+	}
 
 	if meta.TurnstileSecret != "" && !isAPISafeMethod(req.Method) {
 		err = checkTurnstile(ctx, meta.TurnstileSecret, &req)
@@ -142,6 +147,10 @@ func (s *Server) apiHandler(c *echo.Context, slug, name string) error {
 // won the race), the whole handler is re-run with the freshly-loaded snapshot
 // up to maxCASRetries times before surfacing 503 via ErrConflict.
 func (s *Server) invokeWithCAS(ctx context.Context, slug, name, src string, req sandbox.Request, logFn sandbox.LogFn) (sandbox.Response, error) {
+	// Before the state load so a 429 is cheap, and once per request so CAS retries don't spend the visitor's budget. Callers have already found the function, so made-up names never mint a limiter entry.
+	if !s.sandbox.Allow(slug, name) {
+		return sandbox.Response{}, sandbox.ErrRateLimit
+	}
 	if s.state == nil {
 		// No state backend wired: invoke stateless. Brochure paths and unit
 		// tests both rely on this branch.
@@ -276,9 +285,14 @@ func validateFunctionPathName(name string) error {
 // maxAPIBodyBytes; individual form fields and top-level JSON string values
 // are capped at maxAPIFieldBytes. Over-cap requests return errAPIPayloadTooLarge.
 func buildSandboxRequest(r *http.Request, name string) (sandbox.Request, error) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxAPIBodyBytes+1))
-	if err != nil {
-		return sandbox.Request{}, fmt.Errorf("read body: %w", err)
+	// Safe methods skip Turnstile and the origin check, so they must not carry input either: a scripted GET with a form body otherwise stores what a POST would be refused.
+	var body []byte
+	if !isAPISafeMethod(r.Method) {
+		var err error
+		body, err = io.ReadAll(io.LimitReader(r.Body, maxAPIBodyBytes+1))
+		if err != nil {
+			return sandbox.Request{}, fmt.Errorf("read body: %w", err)
+		}
 	}
 	if len(body) > maxAPIBodyBytes {
 		return sandbox.Request{}, fmt.Errorf("%w: body exceeds %d bytes", errAPIPayloadTooLarge, maxAPIBodyBytes)
@@ -311,6 +325,16 @@ func buildSandboxRequest(r *http.Request, name string) (sandbox.Request, error) 
 	}
 
 	return req, nil
+}
+
+// adminCredentialHeaders are what a browser attaches on its own to an admin-origin request: on /s and /sp that is the platform session, never the tenant's.
+var adminCredentialHeaders = []string{"cookie", "authorization", "proxy-authorization"}
+
+// Path mounts only: on the site's own host these headers belong to the site (host-only __Host- cookies never reach it), and bearer callers of a public API need Authorization.
+func stripAdminCredentials(headers map[string]string) {
+	for _, k := range adminCredentialHeaders {
+		delete(headers, k)
+	}
 }
 
 // firstValues collapses a url.Values-style map (each key has 0+ values) to a
@@ -485,15 +509,7 @@ func (s *functionsController) functionTestHandler(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 
-	var in functionTestRequest
-	err = c.Bind(&in)
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, "invalid test request: "+err.Error())
-	}
-	if in.Method == "" {
-		in.Method = http.MethodGet
-	}
-
+	// Look the function up first: the cheap refusal comes before decoding the body.
 	ctx := c.Request().Context()
 	src, err := s.loadFunctionSource(ctx, slug, name)
 	if err != nil {
@@ -501,6 +517,15 @@ func (s *functionsController) functionTestHandler(c *echo.Context) error {
 			return notFound()
 		}
 		return httpErr(http.StatusInternalServerError, "load function", err)
+	}
+
+	var in functionTestRequest
+	err = c.Bind(&in)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid test request: "+err.Error())
+	}
+	if in.Method == "" {
+		in.Method = http.MethodGet
 	}
 
 	req := sandbox.Request{

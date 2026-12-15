@@ -6,7 +6,10 @@
 package compressutil
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -30,23 +33,41 @@ func Compress(in []byte) ([]byte, error) {
 	return enc.EncodeAll(in, nil), nil
 }
 
+// ErrTooLarge is returned by MaybeDecompress when the decoded payload would
+// exceed the caller's cap.
+var ErrTooLarge = errors.New("zstd: decoded payload exceeds cap")
+
 // MaybeDecompress returns the input unchanged unless it starts with the zstd
 // magic bytes, in which case it decompresses and returns the original payload.
 // This is the entire backward-compatibility story: pre-compression objects
 // (raw JSON, HTML, etc.) pass through; compressed objects decode. No version
 // flag or schema field needed.
-func MaybeDecompress(in []byte) ([]byte, error) {
+//
+// maxSize bounds the decoded bytes. The magic is the only marker of what was
+// compressed, so any stored body that starts with it gets decoded, including
+// one a user planted; without a cap a 15 KB frame inflates to gigabytes on a
+// read. Decoding streams through a LimitReader rather than DecodeAll so the
+// cap holds whether or not a frame declares its size, and across concatenated
+// frames.
+func MaybeDecompress(in []byte, maxSize int64) ([]byte, error) {
 	if !HasMagic(in) {
 		return in, nil
 	}
-	dec, err := zstd.NewReader(nil)
+	// The window bound stops a header from reserving more history than any
+	// payload under the cap needs; the floor is the encoder's default window,
+	// which a small payload's frame may still declare.
+	window := uint64(min(max(maxSize, 8<<20), zstd.MaxWindowSize))
+	dec, err := zstd.NewReader(bytes.NewReader(in), zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(window))
 	if err != nil {
 		return nil, fmt.Errorf("zstd reader: %w", err)
 	}
 	defer dec.Close()
-	out, err := dec.DecodeAll(in, nil)
+	out, err := io.ReadAll(io.LimitReader(dec, maxSize+1))
 	if err != nil {
 		return nil, fmt.Errorf("zstd decode: %w", err)
+	}
+	if int64(len(out)) > maxSize {
+		return nil, fmt.Errorf("%w (%d bytes)", ErrTooLarge, maxSize)
 	}
 	return out, nil
 }

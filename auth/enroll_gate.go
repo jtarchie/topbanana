@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// enrollBodyLimit caps the registerBegin body the gate buffers; the library only wants {"username": "..."}.
+// enrollBodyLimit caps every ceremony body: begin wants {"username": "..."}, finish a "none"-attestation credential, and all four are anonymous.
 const enrollBodyLimit = 4 << 10
 
 // SetEnrollmentCookie opens a grant for email and hands its secret to this browser only; registerBegin from anywhere else is refused.
@@ -40,6 +40,7 @@ func (a *Auth) MountRoutes(mux *http.ServeMux, path string) {
 func (a *Auth) enrollmentGate(path string, next http.Handler) http.Handler {
 	begin := path + "passkey/registerBegin"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, enrollBodyLimit)
 		if r.URL.Path != begin {
 			next.ServeHTTP(w, r)
 			return

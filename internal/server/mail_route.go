@@ -19,6 +19,10 @@ func (s *Server) MailRoute(host string) (slug string, ttl time.Duration, ok bool
 	} else if slug, ok = s.registry.lookupCustomDomain(host); !ok {
 		return "", 0, false
 	}
+	// The index lags a delete until its rebuild; the build tombstone is set first.
+	if !s.build.Live(slug, s.build.Epoch(slug)) {
+		return "", 0, false
+	}
 	ttl, ok = s.registry.mailTTL(slug)
 	if !ok {
 		return "", 0, false

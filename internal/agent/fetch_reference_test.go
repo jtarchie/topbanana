@@ -85,7 +85,9 @@ func allowLoopback(t *testing.T) {
 		}
 		return isBlockedIP(ip)
 	}
-	t.Cleanup(func() { blockedIPCheck = prev })
+	prevControl := referenceDialControl
+	referenceDialControl = nil
+	t.Cleanup(func() { blockedIPCheck, referenceDialControl = prev, prevControl })
 }
 
 func TestFetchAndInlineRewritesStylesheets(t *testing.T) {

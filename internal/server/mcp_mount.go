@@ -55,7 +55,7 @@ func (s *Server) newOAuthServer() (*oauth.Server, error) {
 func (s *Server) mountMCP(e *echo.Echo) {
 	s.mcpOAuth.Mount(e)
 
-	verifier := s.auth.MCPVerifier(s.mcpSecret)
+	verifier := s.mcpOAuth.Verifier(s.auth.MCPVerifier(s.mcpSecret))
 	protected := mcpauth.RequireBearerToken(verifier, &mcpauth.RequireBearerTokenOptions{
 		ResourceMetadataURL: s.mcpOAuth.ResourceMetadataURL(),
 		Scopes:              []string{auth.MCPScope},

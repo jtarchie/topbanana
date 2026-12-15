@@ -253,6 +253,12 @@ func New(d Deps) (*echo.Echo, *Server) {
 		photoLimiter: photowall.NewLimiter(0.2, 5),
 	}
 	s.registry.initialRebuildIndexes(context.Background())
+	if s.mail != nil {
+		s.mail.SetRouted(func(tenant, domain string) bool {
+			slug, _, ok := s.MailRoute(domain)
+			return ok && slug == tenant
+		})
+	}
 	if s.mcpSecret != "" {
 		oa, err := s.newOAuthServer()
 		if err != nil {
@@ -383,7 +389,11 @@ func (s *Server) effectiveTiersFor(user *auth.User) model.TierMap {
 // inline status strip and open the /events/:slug SSE stream. SSE subscribers
 // learn about the build through the events tracker.
 func (s *Server) startBuild(c *echo.Context, p build.Params) error {
+	p.User = auth.NormalizeEmail(callerEmail(c))
 	err := s.build.Start(p)
+	if errors.Is(err, build.ErrTooManyRuns) {
+		return echo.NewHTTPError(http.StatusTooManyRequests, err.Error())
+	}
 	if err != nil {
 		return echo.NewHTTPError(http.StatusConflict, err.Error())
 	}
@@ -802,6 +812,11 @@ func (s *sitesController) buildHandler(c *echo.Context) error {
 	if user != nil {
 		owner = user.Email
 	}
+	// Before claimSlug: a refusal after it would leave an empty site holding a MaxApps slot.
+	err = s.build.CheckRunCap(auth.NormalizeEmail(owner))
+	if err != nil {
+		return echo.NewHTTPError(http.StatusTooManyRequests, err.Error())
+	}
 	// templates.Get falls back to byID[defaultID]; init() panics if that's
 	// missing, so tmpl is non-nil at runtime.
 	slug, err := s.claimSlug(c.Request().Context(), strings.TrimSpace(c.FormValue("slug")), user, tmpl.ID) //nolint:nilaway // see comment.
@@ -814,7 +829,7 @@ func (s *sitesController) buildHandler(c *echo.Context) error {
 	tiers := s.effectiveTiersFor(user)
 
 	slog.Info("build.start", "slug", slug, "template", tmpl.ID, "attachments", len(attachments), "owner", owner, "tiers", tiers)
-	return s.startBuild(c, build.Params{
+	err = s.startBuild(c, build.Params{
 		Slug:         slug,
 		Prompt:       prompt,
 		LogKey:       "build",
@@ -824,6 +839,17 @@ func (s *sitesController) buildHandler(c *echo.Context) error {
 		OwnerID:      owner,
 		Tiers:        tiers,
 	})
+	// A burst passes the pre-check together; give back the slug a refused run claimed, or it sits empty on a MaxApps slot.
+	var he *echo.HTTPError
+	if errors.As(err, &he) && he.Code == http.StatusTooManyRequests {
+		ctx := c.Request().Context()
+		_, derr := s.deleteApp(ctx, slug)
+		if derr != nil {
+			slog.Error("build.cap_rollback_failed", "slug", slug, "err", derr)
+		}
+		s.registry.rebuildIndexesLogging(ctx)
+	}
+	return err
 }
 
 // claimSlug is the one slug minter: check-then-claim under createMu plus a create-only sidecar, so neither a same-slug race nor a quota burst gets two winners.
@@ -838,6 +864,7 @@ func (s *Server) claimSlug(ctx context.Context, requested string, user *auth.Use
 	if err != nil {
 		return "", err
 	}
+	// ponytail: --default-max-apps defaults to 0 (unlimited), so an invited user can mint sites without bound; picking a finite default is a product call on plan limits, upgrade path is a nonzero default in cmd/topbanana plus a note in the invite flow (audit, low).
 	if s.auth != nil {
 		quotaErr := quotas.CheckMaxApps(user, s.registry.countAppsFor(owner), s.quotaDefaults)
 		if quotaErr != nil {

@@ -4,18 +4,23 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jtarchie/topbanana/auth"
 	"github.com/jtarchie/topbanana/auth/blob"
+	"github.com/jtarchie/topbanana/internal/archive"
 	"github.com/jtarchie/topbanana/internal/build"
 	"github.com/jtarchie/topbanana/internal/events"
 	"github.com/jtarchie/topbanana/internal/photowall"
+	"github.com/jtarchie/topbanana/internal/portable"
+	"github.com/jtarchie/topbanana/internal/sandbox"
 	"github.com/jtarchie/topbanana/internal/server"
 	"github.com/jtarchie/topbanana/internal/snapshot"
 	"github.com/jtarchie/topbanana/internal/state"
@@ -456,5 +461,164 @@ func TestPhotoWall_ApproveConfirmMismatch(t *testing.T) {
 	handler.ServeHTTP(apRec, req)
 	if apRec.Code != http.StatusBadRequest {
 		t.Fatalf("approve with mismatched confirm = %d want 400", apRec.Code)
+	}
+}
+
+// Audit (low): /s/ is exempt from the admin origin guard, so a sibling subdomain could post into a private wall with the owner's Lax session, which is what passed the private gate.
+func TestPhotoWall_PrivatePathMountRefusesCrossOrigin(t *testing.T) {
+	st := minioStore(t)
+	ctx := context.Background()
+	snapSvc := snapshot.New(st, 0)
+	slug := "pwpriv-" + freshSlug(t)
+	cleanupSlug(t, ctx, st, snapSvc, slug)
+	writeMeta(t, ctx, st, slug, build.SiteMeta{OwnerID: testAdminUser, Template: "photowall", Private: true})
+	mustWrite(t, ctx, st, slug, "index.html", "<!DOCTYPE html><html><body><h1>wall</h1></body></html>", "text/html")
+	stateStore := state.NewMemory()
+	h, cookie := newPWServer(t, st, snapSvc, stateStore)
+
+	upload := func(hdr map[string]string) int {
+		t.Helper()
+		req := photoUploadReq(t, slug, "photo", "a.png", mustTinyPNG(t))
+		req.URL.Path = "/s/" + slug + "/_photos"
+		req.Host = "localhost"
+		req.AddCookie(cookie)
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if got := upload(map[string]string{"Origin": "http://attacker.localhost:8080", "Sec-Fetch-Site": "same-site"}); got != http.StatusForbidden {
+		t.Errorf("sibling-origin upload into a private wall: %d, want 403", got)
+	}
+	snap, err := stateStore.Load(ctx, slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(photowall.Collect(snap.Data, photowall.StatusPending)); n != 0 {
+		t.Fatalf("%d photo(s) queued by a cross-origin post", n)
+	}
+	if got := upload(map[string]string{"Origin": "http://localhost:8080", "Sec-Fetch-Site": "same-origin"}); got != http.StatusSeeOther {
+		t.Errorf("same-origin upload: %d, want 303", got)
+	}
+}
+
+// countingReader counts what the server pulled off the wire.
+type countingReader struct {
+	r interface{ Read([]byte) (int, error) }
+	n int
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += n
+	return n, err //nolint:wrapcheck
+}
+
+// Audit candidate: the anonymous upload parsed the whole multipart body (spooling past 32 MiB to disk) before the 5 MiB check refused it.
+func TestPhotoWall_OversizedUploadStopsReading(t *testing.T) {
+	st := minioStore(t)
+	ctx := context.Background()
+	snapSvc := snapshot.New(st, 0)
+	slug := "pwbig-" + freshSlug(t)
+	cleanupSlug(t, ctx, st, snapSvc, slug)
+	seedPhotoWallSite(t, ctx, st, slug, "photowall")
+	h, _ := newPWServer(t, st, snapSvc, state.NewMemory())
+
+	send := func(size int) (int, int) {
+		t.Helper()
+		req := photoUploadReq(t, slug, "photo", "a.png", append(mustTinyPNG(t), make([]byte, size)...))
+		cr := &countingReader{r: req.Body}
+		req.Body = io.NopCloser(cr)
+		req.ContentLength = -1
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code, cr.n
+	}
+
+	code, read := send(40 << 20)
+	if code != http.StatusRequestEntityTooLarge {
+		t.Errorf("40 MiB upload: %d, want 413", code)
+	}
+	if read > 6<<20 {
+		t.Errorf("server read %d bytes of a 40 MiB upload before refusing it", read)
+	}
+	if code, _ := send(5<<20 - 200); code != http.StatusSeeOther {
+		t.Errorf("photo just under the cap: %d, want 303", code)
+	}
+}
+
+// Audit (needs validation): a function's kv.put can forge a photo:<id> row, and an import can plant any bytes under _pending/, so the admin-origin preview served tenant HTML as text/html.
+func TestPhotoWall_PendingPreviewServesOnlyImages(t *testing.T) {
+	st := minioStore(t)
+	ctx := context.Background()
+	snapSvc := snapshot.New(st, 0)
+	slug := "pwforge-" + freshSlug(t)
+	cleanupSlug(t, ctx, st, snapSvc, slug)
+	seedPhotoWallSite(t, ctx, st, slug, "photowall")
+	// A hand-made import archive: portable.Import drops only the sidecar and _state/.
+	var archiveBuf bytes.Buffer
+	aw, err := archive.NewWriter(&archiveBuf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = aw.WriteFile("index.html", []byte("<!DOCTYPE html><html><body>x</body></html>"), "text/html", nil, time.Now())
+	if err == nil {
+		err = aw.WriteFile("_pending/00000042.html", []byte("<script>fetch('/admin/users')</script>"), "text/html", nil, time.Now())
+	}
+	if err == nil {
+		err = aw.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = portable.Import(ctx, st, slug, archiveBuf.Bytes())
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	stateStore := state.NewMemory()
+
+	snap, err := stateStore.Load(ctx, slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = sandbox.New(sandbox.Config{}).Invoke(ctx, slug, sandbox.InvokeRequest{
+		Name:     "forge",
+		Source:   `module.exports = function () { kv.put("photo:00000042", {id: "00000042", status: "pending", ext: ".html", ts: 1}); return response.text("ok"); };`,
+		Snapshot: snap,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = stateStore.Save(ctx, slug, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, cookie := newPWServer(t, st, snapSvc, stateStore)
+
+	req := httptest.NewRequest(http.MethodGet, "/photos/"+slug+"/pending/00000042", nil)
+	req.Host = "localhost"
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code == http.StatusOK {
+		t.Fatalf("forged row served %q on the admin origin", rec.Header().Get("Content-Type"))
+	}
+
+	// A real upload still previews, with nosniff.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, photoUploadReq(t, slug, "photo", "a.png", mustTinyPNG(t)))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("upload: %d", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/photos/"+slug+"/pending/"+photowall.FormatID(1), nil)
+	req.Host = "localhost"
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("real pending photo: %d %v", rec.Code, rec.Header())
 	}
 }

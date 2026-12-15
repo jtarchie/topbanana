@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/jtarchie/topbanana/auth"
 	"github.com/jtarchie/topbanana/internal/build"
 	"github.com/jtarchie/topbanana/internal/editrec"
 	"github.com/jtarchie/topbanana/internal/events"
@@ -88,6 +89,7 @@ func (s *Server) registerRunEdit(srv *mcp.Server) {
 			UserPrompt: prompt,
 			Page:       in.Page,
 			Tiers:      tiers,
+			User:       auth.NormalizeEmail(user.Email),
 		})
 		if err != nil {
 			return nil, nil, mcpPlainErr(err)

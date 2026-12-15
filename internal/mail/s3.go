@@ -57,9 +57,17 @@ func (o Options) withDefaults() Options {
 
 // Store keys every listed field into _mail/{slug}/{rev}~{rand}~{expMs}~{inbox}~{domain}~{b64 from}~{b64 subj} so a page is one LIST, never a HEAD per row; rev inverts time for newest-first, and the id {rev}~{rand} is a key prefix so Get needs no index.
 type Store struct {
-	s    *store.Store
-	opts Options
-	over atomic.Bool
+	s      *store.Store
+	opts   Options
+	over   atomic.Bool
+	routed func(tenant, domain string) bool
+}
+
+// SetRouted installs the write-time route check; call it before serving SMTP. RCPT resolved the route earlier, and the site may have been deleted since, so DeleteTenant has already run and the slug's next owner would inherit the message.
+func (s *Store) SetRouted(fn func(tenant, domain string) bool) { s.routed = fn }
+
+func (s *Store) stillRouted(m mailstore.Message) bool {
+	return s.routed == nil || s.routed(m.Tenant, m.Domain)
 }
 
 // New wraps the site bucket. Call RunReaper, or expired mail stays on disk (reads already hide it).
@@ -90,10 +98,29 @@ type entry struct {
 }
 
 func (s *Store) Deliver(ctx context.Context, msgs []mailstore.Message) error {
+	incoming := map[string]int64{}
 	for _, m := range msgs {
 		prefix, err := s.tenantPrefix(m.Tenant)
 		if err != nil {
 			return err
+		}
+		incoming[prefix] += int64(len(m.Raw))
+	}
+	for prefix, n := range incoming {
+		err := s.makeRoom(ctx, prefix, n)
+		if err != nil {
+			return err
+		}
+	}
+	for _, m := range msgs {
+		prefix, err := s.tenantPrefix(m.Tenant)
+		if err != nil {
+			return err
+		}
+		// Dropped, not refused: msgs can span tenants, and an error would make the sender retry every other copy.
+		if !s.stillRouted(m) {
+			slog.Info("mail.dropped_unrouted", "slug", m.Tenant, "domain", m.Domain)
+			continue
 		}
 		expires := m.ExpiresAt
 		if expires.IsZero() {
@@ -113,7 +140,34 @@ func (s *Store) Deliver(ctx context.Context, msgs []mailstore.Message) error {
 		if err != nil {
 			return fmt.Errorf("deliver %s/%s: %w", m.Tenant, m.Inbox, err)
 		}
+		// A delete that landed during the PUT swept before our key existed; the build tombstone flips first, so this sees it.
+		if !s.stillRouted(m) {
+			derr := s.s.DeleteRaw(ctx, key)
+			slog.Info("mail.dropped_unrouted", "slug", m.Tenant, "domain", m.Domain, "cleanup_err", derr)
+			continue
+		}
 		slog.Info("mail.delivered", "slug", m.Tenant, "domain", m.Domain, "bytes", len(m.Raw))
+	}
+	return nil
+}
+
+// makeRoom evicts a site's oldest mail so incoming fits under MaxPerTenant now: Reap runs once a minute, and until then each DATA could add SIZE x RCPTMAX unchecked.
+func (s *Store) makeRoom(ctx context.Context, prefix string, incoming int64) error {
+	es, err := s.entries(ctx, prefix)
+	if err != nil {
+		return err
+	}
+	kept := incoming
+	// Newest first, the same eviction order as Reap.
+	for _, e := range es {
+		if s.live(e.msg) && kept+e.size <= s.opts.MaxPerTenant {
+			kept += e.size
+			continue
+		}
+		err := s.s.DeleteRaw(ctx, e.key)
+		if err != nil {
+			return fmt.Errorf("evict %s: %w", e.key, err)
+		}
 	}
 	return nil
 }

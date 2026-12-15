@@ -25,7 +25,7 @@ func TestMCP_BearerRefusedAfterGenerationChanges(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Generation: %v", err)
 		}
-		token, err := auth.MintMCPToken(mcpTestSecret, email, gen, auth.MCPTokenTTL)
+		token, err := auth.MintMCPToken(mcpTestSecret, email, gen, "", auth.MCPTokenTTL)
 		if err != nil {
 			t.Fatalf("mint: %v", err)
 		}
@@ -76,5 +76,55 @@ func TestMCP_BearerRefusedAfterGenerationChanges(t *testing.T) {
 	}
 	if got := status(beforeDelete); got != http.StatusUnauthorized {
 		t.Fatalf("deleted account's token on the re-invited account = %d, want 401", got)
+	}
+}
+
+// Audit: an upload ticket minted before "sign out everywhere" still stored an asset afterwards.
+func TestUploadTicket_RefusedAfterGenerationChanges(t *testing.T) {
+	ctx := context.Background()
+	const email = "ticket-owner@example.com"
+	slug := freshSlug(t)
+	var a *auth.Auth
+	srv, _, _ := buildMCPTestServer(t, minioStore(t), slug, email, func(d *server.Deps) { a = d.Auth })
+	_, err := a.Users.CreateFromInvite(ctx, auth.Invite{Email: email, Role: auth.RoleAdmin})
+	if err != nil {
+		t.Fatalf("CreateFromInvite: %v", err)
+	}
+	mint := func() string {
+		t.Helper()
+		gen, err := a.Generation(ctx, email)
+		if err != nil {
+			t.Fatalf("Generation: %v", err)
+		}
+		token, err := auth.MintUploadTicket(mcpTestSecret, email, slug, gen, auth.UploadTicketTTL, 1<<20)
+		if err != nil {
+			t.Fatalf("mint: %v", err)
+		}
+		return token
+	}
+	upload := func(token string) int {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/upload/ticket/"+token+"?filename=post.txt", strings.NewReader("hello"))
+		if err != nil {
+			t.Fatalf("request: %v", err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST upload: %v", err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	if got := upload(mint()); got != http.StatusOK {
+		t.Fatalf("current ticket = %d, want 200", got)
+	}
+	before := mint()
+	err = a.Sessions.RevokeAllForUser(ctx, email)
+	if err != nil {
+		t.Fatalf("RevokeAllForUser: %v", err)
+	}
+	if got := upload(before); got == http.StatusOK {
+		t.Fatal("a ticket from before sign-out-everywhere still uploaded")
 	}
 }

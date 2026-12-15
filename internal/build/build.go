@@ -325,6 +325,9 @@ type Params struct {
 	// startup migration assigns those to the super admin on the next boot).
 	OwnerID string
 
+	// User is the canonical email of whoever started this run (owner or collaborator); disabling them or signing them out everywhere cancels it.
+	User string
+
 	// Tiers carries the per-user per-tier model overrides for this build.
 	// Empty entries fall back to the operator-configured tier map; an empty
 	// Tiers entirely means "use the service defaults for every tier".
@@ -364,7 +367,7 @@ func (svc *Service) newRecorder(p Params, authorID string) *editrec.Recorder {
 // helpers fragments the failure-handling paths without making the flow clearer.
 // Returns ErrBusy when another run already owns the slug.
 func (svc *Service) Start(p Params) error {
-	runCtx, epoch, release, err := svc.claimRun(p.Slug)
+	runCtx, epoch, release, err := svc.claimRun(p.Slug, p.User)
 	if err != nil {
 		return err
 	}

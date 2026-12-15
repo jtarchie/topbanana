@@ -25,7 +25,7 @@ import (
 // Slugs themselves can't start with "_" (validateSlug), so these only apply
 // to paths *within* a real slug — e.g. blocking GET /_state/data.json from
 // leaking persisted form data on a site at slug.example.com.
-var reservedProxyPrefixes = []string{store.StateDir, store.PendingDir, ".topbanana/", ".bloomhollow/", ".buildabear/"}
+var reservedProxyPrefixes = []string{store.StateDir, store.PendingDir, store.FunctionsDir, ".topbanana/", ".bloomhollow/", ".buildabear/"}
 
 // reservedProxyPaths are exact bucket paths the static proxy must never
 // serve. `.topbanana.json` is the per-site metadata sidecar; `.bloomhollow.json`
@@ -35,6 +35,19 @@ var reservedProxyPaths = map[string]bool{
 	".topbanana.json":   true,
 	".bloomhollow.json": true,
 	".buildabear.json":  true,
+}
+
+// reservedSitePath reports whether p is platform-managed and so never handed back as a file, by the proxy or by MCP read_file.
+func reservedSitePath(p string) bool {
+	if reservedProxyPaths[p] {
+		return true
+	}
+	for _, pfx := range reservedProxyPrefixes {
+		if strings.HasPrefix(p, pfx) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) proxyHandler(c *echo.Context, slug string) error {
@@ -47,13 +60,8 @@ func (s *Server) proxyHandler(c *echo.Context, slug string) error {
 
 	// Reject traversal *before* the reserved-prefix check — otherwise a path
 	// like `assets/../_state/data.json` slips past HasPrefix("_state/").
-	if isTraversal(reqPath) || reservedProxyPaths[reqPath] {
+	if isTraversal(reqPath) || reservedSitePath(reqPath) {
 		return notFound()
-	}
-	for _, pfx := range reservedProxyPrefixes {
-		if strings.HasPrefix(reqPath, pfx) {
-			return notFound()
-		}
 	}
 
 	candidates := []string{reqPath}

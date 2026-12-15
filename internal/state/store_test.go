@@ -1,6 +1,7 @@
 package state_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -8,6 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+
+	"github.com/jtarchie/topbanana/internal/compressutil"
 	"github.com/jtarchie/topbanana/internal/state"
 	"github.com/jtarchie/topbanana/internal/storetest"
 )
@@ -175,4 +180,35 @@ func (p *prefixedStore) Save(ctx context.Context, slug string, snap *state.Snaps
 func randSuffix(t *testing.T) string {
 	t.Helper()
 	return strconv.FormatInt(time.Now().UnixNano(), 36)
+}
+
+// TestS3LoadReadsCompressedBlob: an earlier snapshot restore wrote _state/ zstd-compressed, and Load must still read it.
+func TestS3LoadReadsCompressedBlob(t *testing.T) {
+	bucket := os.Getenv("S3_BUCKET")
+	if os.Getenv("AWS_ENDPOINT_URL") == "" || bucket == "" {
+		t.Skip("set AWS_ENDPOINT_URL + S3_BUCKET to run S3 conformance tests")
+	}
+	client := storetest.S3Client(t)
+	slug := "s3zstd-" + randSuffix(t)
+
+	blob, err := compressutil.Compress([]byte(`{"count":7}`))
+	if err != nil {
+		t.Fatalf("compress: %v", err)
+	}
+	_, err = client.PutObject(context.Background(), &s3.PutObjectInput{
+		Bucket: aws.String(bucket),
+		Key:    aws.String(slug + "/_state/data.json"),
+		Body:   bytes.NewReader(blob),
+	})
+	if err != nil {
+		t.Fatalf("put: %v", err)
+	}
+
+	snap, err := state.NewS3(client, bucket).Load(context.Background(), slug)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got, _ := snap.Data["count"].(float64); got != 7 {
+		t.Fatalf("count = %v, want 7", snap.Data["count"])
+	}
 }

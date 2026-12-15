@@ -2,8 +2,12 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"html/template"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jtarchie/topbanana/internal/editrec"
@@ -208,5 +212,30 @@ func TestBuildFileRow_RealChangeNotWhitespaceOnly(t *testing.T) {
 	}
 	if len(row.Diff) == 0 {
 		t.Fatal("a real content change should produce diff lines")
+	}
+}
+
+// Audit (needs validation): fetchServed used http.DefaultClient, so a function answering the cache-check URL with a 302 sent the server to any address, internal ones included.
+func TestFetchServed_DoesNotFollowRedirects(t *testing.T) {
+	var hits atomic.Int32
+	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte("metadata"))
+	}))
+	t.Cleanup(internal.Close)
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, internal.URL+"/marker", http.StatusFound)
+	}))
+	t.Cleanup(site.Close)
+
+	_, _, headers, err := fetchServed(context.Background(), site.URL+"/api/r")
+	if err != nil {
+		t.Fatalf("fetchServed: %v", err)
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("redirect target was fetched %d time(s)", n)
+	}
+	if headers == nil {
+		t.Error("the redirect response itself should be reported")
 	}
 }

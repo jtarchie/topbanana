@@ -34,7 +34,7 @@ func mintFor(t *testing.T, a *Auth, email string) string {
 	if err != nil {
 		t.Fatalf("Generation: %v", err)
 	}
-	token, err := MintMCPToken(testMCPSecret, email, gen, time.Hour)
+	token, err := MintMCPToken(testMCPSecret, email, gen, "", time.Hour)
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestMCPVerifier_LegacyEmptyGenerationStillVerifies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	token, err := MintMCPToken(testMCPSecret, email, "", time.Hour)
+	token, err := MintMCPToken(testMCPSecret, email, "", "", time.Hour)
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}

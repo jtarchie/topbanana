@@ -109,3 +109,42 @@ func TestFunctionHeaders_Allowlisted(t *testing.T) {
 		t.Errorf("redirect: %d Location=%q", res.Code, res.Header().Get("Location"))
 	}
 }
+
+// Audit (high): /s/ runs tenant functions on the admin origin, so the visitor's admin session cookie reached request.headers.
+func TestPathMount_FunctionSeesNoAdminCredentials(t *testing.T) {
+	st := minioStore(t)
+	ctx := context.Background()
+	slug := "fncred-" + freshSlug(t)
+	snapSvc := snapshot.New(st, 0)
+	cleanupSlug(t, ctx, st, snapSvc, slug)
+	mustWrite(t, ctx, st, slug, "functions/echo.js", `module.exports = function (request) {
+		var h = request.headers;
+		return response.json({ cookie: h.cookie || null, auth: h.authorization || null, proxy: h["proxy-authorization"] || null, other: h["x-other"] || null });
+	};`, "text/javascript")
+	writeMeta(t, ctx, st, slug, build.SiteMeta{OwnerID: testAdminUser, EnablesFunctions: true})
+	h := buildServerWithSandbox(t, st, snapSvc)
+
+	get := func(host, path string) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = host
+		req.Header.Set("Cookie", "__Host-bhAsid=admin-session; bhUsid=user-session")
+		req.Header.Set("Authorization", "Bearer platform-token")
+		req.Header.Set("Proxy-Authorization", "Basic cHJveHk=")
+		req.Header.Set("X-Other", "kept")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s%s: status %d: %s", host, path, rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+
+	if got := get("localhost", "/s/"+slug+"/api/echo"); got != `{"auth":null,"cookie":null,"other":"kept","proxy":null}` {
+		t.Errorf("/s/ mount handed credentials to the function: %s", got)
+	}
+	// The site's own host: its cookies and bearer callers are the site's, never the admin origin's.
+	if got := get(slug+".localhost", "/api/echo"); !strings.Contains(got, `"cookie":"__Host-bhAsid=admin-session; bhUsid=user-session"`) || !strings.Contains(got, `"auth":"Bearer platform-token"`) {
+		t.Errorf("site host lost its own headers: %s", got)
+	}
+}

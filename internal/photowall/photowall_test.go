@@ -227,3 +227,20 @@ func TestQRCodeSVG(t *testing.T) {
 		t.Errorf("different URLs produced identical QR SVG")
 	}
 }
+
+// Audit: the upload limiter keyed on the full address, so one IPv6 /64 minted a bucket per address.
+func TestClientKeyAggregatesIPv6(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"2001:db8::1":      "2001:db8::/64",
+		"2001:db8::beef":   "2001:db8::/64",
+		"2001:db8:0:1::1":  "2001:db8:0:1::/64",
+		"::ffff:192.0.2.7": "192.0.2.7",
+		"192.0.2.7":        "192.0.2.7",
+		"not-an-ip":        "not-an-ip",
+	} {
+		if got := ClientKey(in); got != want {
+			t.Errorf("ClientKey(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -310,6 +310,12 @@ func (s *debugController) debugCacheCheckHandler(c *echo.Context) error {
 // the admin's debug request.
 const cacheCheckTimeout = 5 * time.Second
 
+// cacheCheckClient never follows a redirect: the URL is the platform's own site host, but a function there chooses the Location, which would aim this server at any address. The 3xx is itself what the site serves, so the comparison loses nothing.
+// netguard.Control is not used: it refuses the first hop too wherever the platform host resolves privately (*.localhost in dev), and with no redirects nothing else is dialed.
+var cacheCheckClient = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
 func fetchServed(ctx context.Context, servedURL string) (sha string, size int, headers map[string]string, err error) {
 	fctx, cancel := context.WithTimeout(ctx, cacheCheckTimeout)
 	defer cancel()
@@ -320,7 +326,7 @@ func fetchServed(ctx context.Context, servedURL string) (sha string, size int, h
 	req.Header.Set("Cache-Control", "no-cache")
 	req.Header.Set("Pragma", "no-cache")
 	req.Header.Set("User-Agent", "topbanana-cache-check/1.0")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := cacheCheckClient.Do(req)
 	if err != nil {
 		return "", 0, nil, fmt.Errorf("fetch: %w", err)
 	}

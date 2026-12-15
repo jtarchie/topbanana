@@ -42,6 +42,14 @@ type siteRegistry struct {
 	privateIndex  map[string]bool
 	isolatedIndex map[string]bool
 	mailIndex     map[string]time.Duration // slug → retention, present only while mail is enabled
+
+	// seq orders rebuild starts and incremental writes; installed is the start of the newest rebuild installed; touched is each slug's last incremental write.
+	seq       uint64
+	installed uint64
+	touched   map[string]uint64
+
+	// afterScan is a test seam: it runs between a rebuild's bucket sweep and its install.
+	afterScan func()
 }
 
 // newSiteRegistry returns an empty registry; call initialRebuildIndexes (or
@@ -67,6 +75,10 @@ func newSiteRegistry(st *store.Store, b *build.Service, platform string) *siteRe
 // startup rebuild can retry; runtime callers (settings handlers) just log and
 // continue — a stale index there only delays the next refresh.
 func (r *siteRegistry) rebuildIndexes(ctx context.Context) error {
+	r.mu.Lock()
+	r.seq++
+	start := r.seq
+	r.mu.Unlock()
 	apps, err := r.store.ListApps(ctx)
 	if err != nil {
 		return fmt.Errorf("list apps: %w", err)
@@ -101,20 +113,13 @@ func (r *siteRegistry) rebuildIndexes(ctx context.Context) error {
 		if meta.MailEnabled {
 			mails[slug] = meta.MailTTL()
 		}
-		for _, d := range meta.Domains {
-			d = canonicalHost(d)
-			if r.platform != "" && (d == r.platform || strings.HasSuffix(d, "."+r.platform)) {
-				slog.Warn("site_index.platform_overlap", "domain", d, "slug", slug)
-				continue
-			}
-			if existing, dup := idx[d]; dup && existing != slug {
-				slog.Warn("site_index.duplicate", "domain", d, "kept", existing, "dropped", slug)
-				continue
-			}
-			idx[d] = slug
-		}
+		r.indexDomains(idx, slug, meta.Domains)
 	}
-	r.mu.Lock()
+	if !r.lockForInstall(start, slugs, owners, collabs) {
+		return nil
+	}
+	// Logged before publishing: once installed, markSlug/setOwner write these maps under r.mu.
+	slog.Info("site_index.rebuilt", "domains", len(idx), "slugs", len(slugs), "owners", len(owners), "shared", len(collabs), "private", len(privates))
 	r.domainIndex = idx
 	r.slugIndex = slugs
 	r.ownerIndex = owners
@@ -123,8 +128,68 @@ func (r *siteRegistry) rebuildIndexes(ctx context.Context) error {
 	r.isolatedIndex = isolated
 	r.mailIndex = mails
 	r.mu.Unlock()
-	slog.Info("site_index.rebuilt", "domains", len(idx), "slugs", len(slugs), "owners", len(owners), "shared", len(collabs), "private", len(privates))
 	return nil
+}
+
+// indexDomains adds slug's custom domains to idx, skipping any that overlap the platform or an earlier slug's claim.
+func (r *siteRegistry) indexDomains(idx map[string]string, slug string, domains []string) {
+	for _, d := range domains {
+		d = canonicalHost(d)
+		if r.platform != "" && (d == r.platform || strings.HasSuffix(d, "."+r.platform)) {
+			slog.Warn("site_index.platform_overlap", "domain", d, "slug", slug)
+			continue
+		}
+		if existing, dup := idx[d]; dup && existing != slug {
+			slog.Warn("site_index.duplicate", "domain", d, "kept", existing, "dropped", slug)
+			continue
+		}
+		idx[d] = slug
+	}
+}
+
+// lockForInstall takes r.mu for a rebuild begun at start, or reports false (unlocked) when a later rebuild already installed: the sweep ran unlocked.
+func (r *siteRegistry) lockForInstall(start uint64, slugs map[string]bool, owners map[string]string, collabs map[string][]string) bool {
+	if r.afterScan != nil {
+		r.afterScan()
+	}
+	r.mu.Lock()
+	if start < r.installed {
+		r.mu.Unlock()
+		return false
+	}
+	r.overlayTouched(start, slugs, owners, collabs)
+	r.installed = start
+	return true
+}
+
+// overlayTouched keeps what setOwner, setCollaborators and markSlug wrote after the rebuild began, and forgets older writes, which the sweep saw. Caller holds r.mu.
+func (r *siteRegistry) overlayTouched(start uint64, slugs map[string]bool, owners map[string]string, collabs map[string][]string) {
+	for slug, at := range r.touched {
+		if at < start {
+			delete(r.touched, slug)
+			continue
+		}
+		if r.slugIndex[slug] {
+			slugs[slug] = true
+		}
+		if o, ok := r.ownerIndex[slug]; ok {
+			owners[slug] = o
+		}
+		if c, ok := r.collabIndex[slug]; ok {
+			collabs[slug] = c
+		} else {
+			delete(collabs, slug)
+		}
+	}
+}
+
+// touch records an incremental write for overlayTouched. Caller holds r.mu.
+func (r *siteRegistry) touch(slug string) {
+	if r.touched == nil {
+		r.touched = map[string]uint64{}
+	}
+	r.seq++
+	r.touched[slug] = r.seq
 }
 
 // carryForward keeps a slug's previous index entries when its sidecar can't be read this sweep: a zero SiteMeta would publish a private site. A slug never indexed before is treated as private.
@@ -189,6 +254,7 @@ func (r *siteRegistry) setOwner(slug, owner string) {
 		r.ownerIndex = map[string]string{}
 	}
 	r.ownerIndex[slug] = owner
+	r.touch(slug)
 	r.mu.Unlock()
 }
 
@@ -229,6 +295,7 @@ func (r *siteRegistry) setCollaborators(slug string, emails []string) {
 	} else {
 		r.collabIndex[slug] = append([]string(nil), emails...)
 	}
+	r.touch(slug)
 	r.mu.Unlock()
 }
 
@@ -263,6 +330,7 @@ func (r *siteRegistry) markSlug(slug string) {
 		r.slugIndex = map[string]bool{}
 	}
 	r.slugIndex[slug] = true
+	r.touch(slug)
 	r.mu.Unlock()
 }
 

@@ -256,8 +256,8 @@ func (s *adminController) mcpClientRows(ctx context.Context) ([]adminMCPClientRo
 
 // adminMCPClientRevokeHandler deletes one MCP client registration. The tool
 // holding that client_id has to re-register (and re-authorize with a passkey)
-// before it can connect again; any access token it already minted stays valid
-// until it expires, since tokens are self-contained JWTs.
+// before it can connect again; its access tokens stop at the next request,
+// since oauth.Server.Verifier checks the registration still exists.
 func (s *adminController) adminMCPClientRevokeHandler(c *echo.Context) error {
 	if s.mcpOAuth == nil {
 		return notFound()
@@ -393,7 +393,7 @@ func (s *adminController) adminUserSetDisabledHandler(c *echo.Context) error {
 	}
 	// Disabling drops active sessions so the next request from that user can't
 	// slip through on a still-warm cookie.
-	revokeErr := s.auth.Sessions.RevokeAllForUser(ctx, email)
+	revokeErr := s.revokeAllFor(ctx, email)
 	if revokeErr != nil {
 		// Best-effort: the disable already stuck; surface the partial success
 		// in the flash so the operator knows.
@@ -432,7 +432,7 @@ func (s *adminController) adminUserRevokeSessionsHandler(c *echo.Context) error 
 	if email == "" {
 		return notFound()
 	}
-	err := s.auth.Sessions.RevokeAllForUser(c.Request().Context(), email)
+	err := s.revokeAllFor(c.Request().Context(), email)
 	if err != nil {
 		return httpErr(http.StatusInternalServerError, "revoke sessions", err)
 	}
@@ -508,7 +508,7 @@ func (s *adminController) adminUserDeleteHandler(c *echo.Context) error {
 		slog.Error("admin.user.delete.share_revoke_failed", "email", email, "err", sweepErr)
 	}
 
-	revokeErr := s.auth.Sessions.RevokeAllForUser(ctx, email)
+	revokeErr := s.revokeAllFor(ctx, email)
 	if revokeErr != nil {
 		slog.Warn("admin.user.delete.session_revoke_failed", "email", email, "err", revokeErr)
 	}

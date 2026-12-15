@@ -24,7 +24,7 @@ func FuzzCompressRoundTrip(f *testing.F) {
 		if err != nil {
 			t.Fatalf("Compress: %v", err)
 		}
-		out, err := MaybeDecompress(comp)
+		out, err := MaybeDecompress(comp, int64(len(b)))
 		if err != nil {
 			t.Fatalf("MaybeDecompress: %v", err)
 		}

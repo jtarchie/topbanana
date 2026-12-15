@@ -382,6 +382,10 @@ func (s *Server) registerReadFile(srv *mcp.Server) {
 		if err != nil {
 			return nil, nil, err
 		}
+		// The sidecar holds the write-only Turnstile secret; functions have read_function.
+		if reservedSitePath(in.Path) {
+			return nil, nil, fmt.Errorf("path %q is platform-managed and not readable here (functions: use read_function)", in.Path)
+		}
 		obj, err := s.store.Read(ctx, in.Slug, in.Path)
 		if err != nil {
 			return nil, nil, fmt.Errorf("read %q: %w", in.Path, err)

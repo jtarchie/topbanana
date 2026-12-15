@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jtarchie/topbanana/auth"
+	"github.com/jtarchie/topbanana/internal/build"
 	"github.com/jtarchie/topbanana/internal/snapshot"
 )
 
@@ -86,6 +87,41 @@ func TestAdminHost_RefusesCrossOriginFraming(t *testing.T) {
 		rig.handler.ServeHTTP(rec, req)
 		if got := rec.Header().Get("X-Frame-Options"); got != want {
 			t.Errorf("%s: X-Frame-Options = %q, want %q", host, got, want)
+		}
+	}
+}
+
+// Audit (low): the exemption matched "/upload/ticket" exactly, which is also the session-authenticated upload to a site named "ticket".
+func TestAdminOriginGuard_TicketSlugNotExempt(t *testing.T) {
+	st := minioStore(t)
+	ctx := context.Background()
+	snapSvc := snapshot.New(st, 0)
+	cleanupSlug(t, ctx, st, snapSvc, "ticket")
+	writeMeta(t, ctx, st, "ticket", build.SiteMeta{Template: "blank", OwnerID: testAdminUser})
+	rig := newPrivateRig(t, st, snapSvc)
+	cookie := rig.session(t, testAdminUser, auth.RoleSuperAdmin)
+
+	post := func(path string, ck *http.Cookie) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("x"))
+		req.Host = "localhost"
+		req.Header.Set("Origin", "http://evil.localhost")
+		req.Header.Set("Sec-Fetch-Site", "same-site")
+		if ck != nil {
+			req.AddCookie(ck)
+		}
+		rec := httptest.NewRecorder()
+		rig.handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if got := post("/upload/ticket", cookie); got != http.StatusForbidden {
+		t.Errorf("cookie upload to site 'ticket' from a sibling origin: %d, want 403", got)
+	}
+	// The bearerless routes the exemption exists for still pass the guard.
+	for _, p := range []string{"/upload/ticket/some-token", "/mcp", "/mcp/x", "/oauth/token", "/oauth/register"} {
+		if got := post(p, nil); got == http.StatusForbidden {
+			t.Errorf("%s refused on Origin; it carries no ambient credential", p)
 		}
 	}
 }

@@ -95,13 +95,24 @@ func validateReferenceURL(rawURL string, resolve func(host string) ([]net.IP, er
 
 func isBlockedIP(ip net.IP) bool { return netguard.IsBlocked(ip) }
 
+// referenceDialControl vets the address actually dialed, so a DNS answer that changes after validateReferenceURL cannot reach an internal host. A var for the loopback test seam, like blockedIPCheck.
+var referenceDialControl = netguard.Control
+
 // newFetchReferenceClient builds an HTTP client that re-validates every
 // redirect target so a 302 to an internal IP can't bypass the initial SSRF
 // guard. DoNotParseResponse keeps the body as a stream so fetchPage /
 // fetchStylesheet can cap it with an io.LimitReader instead of buffering an
 // attacker-controlled response whole.
 func newFetchReferenceClient() *resty.Client {
+	dialer := &net.Dialer{Timeout: fetchReferenceRequestTimeout, Control: referenceDialControl}
 	return resty.New().
+		SetTransport(&http.Transport{
+			Proxy:               nil, // an env proxy would move the dial, and so the guard, off this process
+			DialContext:         dialer.DialContext,
+			ForceAttemptHTTP2:   true,
+			TLSHandshakeTimeout: fetchReferenceRequestTimeout,
+			IdleConnTimeout:     fetchReferenceTimeout, // a client per call: idle conns must not outlive it by long
+		}).
 		SetTimeout(fetchReferenceTimeout).
 		SetHeader("User-Agent", fetchReferenceUserAgent).
 		SetDoNotParseResponse(true).

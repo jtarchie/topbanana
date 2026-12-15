@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/labstack/echo/v5"
@@ -319,13 +320,13 @@ func writeSubmissionsCSV(c *echo.Context, slug string, cols []string, rows []dat
 	resp.WriteHeader(http.StatusOK)
 
 	w := csv.NewWriter(resp)
-	header := append([]string{"key"}, cols...)
+	header := csvSafe(append([]string{"key"}, cols...))
 	err := w.Write(header)
 	if err != nil {
 		return fmt.Errorf("write csv header: %w", err)
 	}
 	for _, row := range rows {
-		record := append([]string{row.Key}, row.Values...)
+		record := csvSafe(append([]string{row.Key}, row.Values...))
 		err = w.Write(record)
 		if err != nil {
 			return fmt.Errorf("write csv row: %w", err)
@@ -337,6 +338,16 @@ func writeSubmissionsCSV(c *echo.Context, slug string, cols []string, rows []dat
 		return fmt.Errorf("flush csv: %w", err)
 	}
 	return nil
+}
+
+// csvSafe quotes cells a spreadsheet would run as a formula (OWASP CSV injection); every cell, field names included, is visitor-supplied.
+func csvSafe(cells []string) []string {
+	for i, v := range cells {
+		if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
+			cells[i] = "'" + v
+		}
+	}
+	return cells
 }
 
 // writeSubmissionsJSON streams the same rows as the CSV export as a JSON

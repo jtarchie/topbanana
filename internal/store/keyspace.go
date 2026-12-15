@@ -57,4 +57,7 @@ const (
 	// StateDir so visitor uploads can't be viewed before the owner approves
 	// them; approval Copies the bytes out to the public assets/ tree.
 	PendingDir = "_pending/"
+
+	// FunctionsDir holds a site's server-side handler source (`{slug}/functions/{name}.js`); proxy-blocked because it is code, not an asset.
+	FunctionsDir = "functions/"
 )
