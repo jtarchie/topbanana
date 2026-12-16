@@ -261,3 +261,26 @@ func TestMCP_WriteFileVerifiesDigest(t *testing.T) {
 		t.Errorf("read_file did not echo the stored digest: %s", toolText(res))
 	}
 }
+
+// A project's rendered docs page outgrew the old 256 KiB cap (stepsci.dev's
+// resources.html, 341 KB); pages take up to 1 MiB, and past that still refuse.
+func TestMCP_WriteFileTakesPagesUpToOneMiB(t *testing.T) {
+	st := minioStore(t)
+	slug := freshSlug(t)
+	const owner = "owner@example.com"
+
+	srv, authBlobs, _ := buildMCPTestServer(t, st, slug, owner)
+	seedUser(t, authBlobs, owner)
+	session := connectMCP(t, srv, owner)
+
+	page := "<!DOCTYPE html><html><body><p>" + strings.Repeat("x", 400*1024) + "</p></body></html>"
+	res := callTool(t, session, "write_file", map[string]any{"slug": slug, "path": "docs/big.html", "content": page})
+	if res.IsError {
+		t.Fatalf("write_file of a 400 KiB page errored: %s", toolText(res))
+	}
+
+	res = callTool(t, session, "write_file", map[string]any{"slug": slug, "path": "docs/huge.html", "content": strings.Repeat("x", 1<<20+1)})
+	if !res.IsError || !strings.Contains(toolText(res), "content too large") {
+		t.Fatalf("write_file past 1 MiB = %s; want content too large", toolText(res))
+	}
+}

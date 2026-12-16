@@ -230,10 +230,14 @@ func (s *Server) mcpSiteURL(slug string) string {
 // self-hosts /app.css, without which the page renders unstyled.
 const mcpLintNudge = "run lint_site to compile /app.css and publish your changes"
 
-// mcpMaxFileBytes caps a single file written or edited over MCP. Mirrors the
-// in-process build agent's per-file limit so neither surface can balloon a
-// page past what the proxy/store expect.
+// mcpMaxFileBytes caps a function's source written or edited over MCP, which
+// mirrors the in-process build agent's per-file limit.
 const mcpMaxFileBytes = 256 * 1024
+
+// mcpMaxTextFileBytes caps a page or text asset written or edited over MCP.
+// Above the agent's limit because generated pages (a project's rendered docs)
+// outgrow 256 KiB; the store has no per-file limit of its own.
+const mcpMaxTextFileBytes = 1 << 20
 
 // mcpPageURL is the public URL of one page within a site. index.html and the
 // empty path resolve to the site root; everything else is appended so the
@@ -421,8 +425,8 @@ func (s *Server) registerWriteFile(srv *mcp.Server) {
 		if err != nil {
 			return nil, nil, err
 		}
-		if len(in.Content) > mcpMaxFileBytes {
-			return nil, nil, fmt.Errorf("content too large: %d bytes (max %d)", len(in.Content), mcpMaxFileBytes)
+		if len(in.Content) > mcpMaxTextFileBytes {
+			return nil, nil, fmt.Errorf("content too large: %d bytes (max %d)", len(in.Content), mcpMaxTextFileBytes)
 		}
 		digest := mcpDigest(in.Content)
 		// Verify before writing, so a mangled transfer never lands in the
@@ -596,8 +600,8 @@ func (s *Server) mcpApplyToFile(ctx context.Context, slug, tool, p string, trans
 	if err != nil {
 		return "", err
 	}
-	if len(updated) > mcpMaxFileBytes {
-		return "", fmt.Errorf("content too large after edit: %d bytes (max %d)", len(updated), mcpMaxFileBytes)
+	if len(updated) > mcpMaxTextFileBytes {
+		return "", fmt.Errorf("content too large after edit: %d bytes (max %d)", len(updated), mcpMaxTextFileBytes)
 	}
 	// Preserve whatever the file was stored as; fall back to the extension's
 	// type rather than assuming HTML, so editing a .css that predates a
