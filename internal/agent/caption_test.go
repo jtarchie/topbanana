@@ -25,6 +25,8 @@ func (f fakeLLM) Name() string {
 	return f.name
 }
 
+func (f fakeLLM) Capabilities() adkmodel.Capabilities { return adkmodel.Capabilities{} }
+
 func (f fakeLLM) GenerateContent(_ context.Context, _ *adkmodel.LLMRequest, _ bool) iter.Seq2[*adkmodel.LLMResponse, error] {
 	return func(yield func(*adkmodel.LLMResponse, error) bool) {
 		if f.err != nil {

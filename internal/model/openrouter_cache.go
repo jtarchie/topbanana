@@ -333,6 +333,9 @@ func newCachingOpenRouter(cfg genaiopenai.Config) adkmodel.LLM {
 
 func (m *cachingLLM) Name() string { return m.modelName }
 
+// Capabilities reports the wrapped adapter's capabilities unchanged.
+func (m *cachingLLM) Capabilities() adkmodel.Capabilities { return m.underlying.Capabilities() }
+
 func (m *cachingLLM) GenerateContent(
 	ctx context.Context,
 	req *adkmodel.LLMRequest,

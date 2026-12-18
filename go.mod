@@ -4,7 +4,7 @@ go 1.26.12
 
 require (
 	github.com/PuerkitoBio/goquery v1.14.0
-	github.com/achetronic/adk-utils-go v1.4.0
+	github.com/achetronic/adk-utils-go v1.5.0
 	github.com/alecthomas/chroma/v2 v2.27.0
 	github.com/alecthomas/kong v1.17.0
 	github.com/aws/aws-sdk-go-v2 v1.51.1
@@ -34,7 +34,7 @@ require (
 	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/time v0.16.0
-	google.golang.org/adk/v2 v2.8.0
+	google.golang.org/adk/v2 v2.11.0
 	google.golang.org/genai v1.84.0
 )
 
@@ -44,7 +44,7 @@ require (
 )
 
 require (
-	charm.land/catwalk v0.52.87 // indirect
+	charm.land/catwalk/v3 v3.13.3 // indirect
 	cloud.google.com/go v0.123.0 // indirect
 	cloud.google.com/go/auth v0.24.8 // indirect
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
@@ -69,7 +69,7 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/charmbracelet/x/etag v0.2.0 // indirect
 	github.com/chromedp/sysutil v1.1.0 // indirect
-	github.com/coder/websocket v1.8.16 // indirect
+	github.com/coder/websocket v1.8.17 // indirect
 	github.com/dlclark/regexp2/v2 v2.15.0 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.10.0 // indirect
@@ -94,7 +94,7 @@ require (
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4 // indirect
 	github.com/invopop/jsonschema v0.14.0 // indirect
 	github.com/openai/openai-go/v3 v3.111.0 // indirect
-	github.com/pb33f/go-yaml v0.1.1 // indirect
+	github.com/pb33f/go-yaml v0.2.0 // indirect
 	github.com/pb33f/ordered-map/v2 v2.3.2 // indirect
 	github.com/philhofer/fwd v1.2.1 // indirect
 	github.com/samber/lo v1.53.0 // indirect
@@ -115,7 +115,6 @@ require (
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.73.0 // indirect
 	go.opentelemetry.io/otel v1.48.0 // indirect
 	go.opentelemetry.io/otel/log v1.48.0 // indirect
-	go.opentelemetry.io/otel/log/global v1.48.0 // indirect
 	go.opentelemetry.io/otel/metric v1.48.0 // indirect
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
@@ -131,8 +130,6 @@ require (
 )
 
 exclude (
-	// v0.2.0 drops plugin/limit, which libopenapi still imports.
-	github.com/pb33f/go-yaml v0.2.0
 	// adk-utils-go v1.4.0 does not implement model.LLM.Capabilities, added in v2.9.0.
 	google.golang.org/adk/v2 v2.9.0
 	// adk-utils-go v1.4.0 still lacks model.LLM.Capabilities, required by v2.9.1.

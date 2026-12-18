@@ -34,6 +34,8 @@ func (f *fakeRunner) Describe(_ context.Context, _ *store.Store, _, _ string) (a
 type stubLLM struct{ id string }
 
 func (s *stubLLM) Name() string { return s.id }
+
+func (s *stubLLM) Capabilities() adkmodel.Capabilities { return adkmodel.Capabilities{} }
 func (s *stubLLM) GenerateContent(context.Context, *adkmodel.LLMRequest, bool) iter.Seq2[*adkmodel.LLMResponse, error] {
 	panic("stubLLM.GenerateContent should not be called in cache tests")
 }
