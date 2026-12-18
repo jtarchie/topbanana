@@ -154,14 +154,9 @@ func TestEnrollment_DisabledUserGetsNoGrant(t *testing.T) {
 	a, mux, probe := enrollRig(t)
 	ctx := context.Background()
 
-	user, err := a.Users.Load(ctx, probe)
+	err := a.Users.SetDisabled(ctx, probe, true)
 	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	user.Disabled = true
-	err = a.Users.Save(ctx, user)
-	if err != nil {
-		t.Fatalf("save: %v", err)
+		t.Fatalf("disable: %v", err)
 	}
 
 	err = a.Users.GrantEnrollment(ctx, probe)
