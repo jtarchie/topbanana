@@ -28,15 +28,9 @@ func TestEventsStream_EndsOnSessionRevokeAndDisable(t *testing.T) {
 		},
 		"admin disable": func(t *testing.T, r *reuseRig, email string) {
 			t.Helper()
-			ctx := context.Background()
-			u, err := r.auth.Users.Load(ctx, email)
+			err := r.auth.Users.SetDisabled(context.Background(), email, true)
 			if err != nil {
-				t.Fatalf("load: %v", err)
-			}
-			u.Disabled = true
-			err = r.auth.Users.Save(ctx, u)
-			if err != nil {
-				t.Fatalf("save: %v", err)
+				t.Fatalf("disable: %v", err)
 			}
 		},
 	}

@@ -290,12 +290,7 @@ func TestCollaborator_DisabledAccountLosesPrivateAccess(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	user, err := rig.auth.Users.Load(ctx, bob)
-	if err != nil {
-		t.Fatalf("load %s: %v", bob, err)
-	}
-	user.Disabled = true
-	err = rig.auth.Users.Save(ctx, user)
+	err := rig.auth.Users.SetDisabled(ctx, bob, true)
 	if err != nil {
 		t.Fatalf("disable %s: %v", bob, err)
 	}

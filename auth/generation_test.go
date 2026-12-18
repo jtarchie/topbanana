@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -163,5 +164,52 @@ func TestMCPVerifier_DeletedAccountDefersToTools(t *testing.T) {
 	info, err := a.MCPVerifier(testMCPSecret)(ctx, token, nil)
 	if err != nil || info.UserID != email {
 		t.Fatalf("= %v, %v; want the token through for the tools to refuse", info, err)
+	}
+}
+
+// A login saves a copy read before the passkey check; that copy must not undo an admin's disable.
+func TestSave_DoesNotRestoreDisabled(t *testing.T) {
+	a, email := generationRig(t)
+	ctx := context.Background()
+	stale, err := a.Users.Load(ctx, email)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	staleCopy := *stale
+	err = a.Users.SetDisabled(ctx, email, true)
+	if err != nil {
+		t.Fatalf("SetDisabled: %v", err)
+	}
+	err = a.Users.Update(&staleCopy)
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	staleCopy = *stale
+	err = a.Users.Save(ctx, &staleCopy)
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	fresh, err := a.Users.Load(ctx, email)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !fresh.Disabled {
+		t.Fatal("a stale write-back re-enabled a disabled account")
+	}
+	err = a.Users.SetDisabled(ctx, email, false)
+	if err != nil {
+		t.Fatalf("SetDisabled(false): %v", err)
+	}
+	fresh, err = a.Users.Load(ctx, email)
+	if err != nil || fresh.Disabled {
+		t.Fatalf("re-enable did not stick: %v, %v", fresh, err)
+	}
+}
+
+func TestSetDisabled_UnknownUser(t *testing.T) {
+	a, _ := generationRig(t)
+	err := a.Users.SetDisabled(context.Background(), "nobody+"+freshSuffix()+"@example.com", true)
+	if !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("SetDisabled(unknown) = %v, want ErrUserNotFound", err)
 	}
 }

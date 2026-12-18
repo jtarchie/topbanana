@@ -376,16 +376,11 @@ func (s *adminController) adminUserSetDisabledHandler(c *echo.Context) error {
 		return c.Redirect(http.StatusSeeOther, "/admin/users?error=cannot+disable+yourself") //nolint:wrapcheck
 	}
 	ctx := c.Request().Context()
-	user, err := s.auth.Users.Load(ctx, email)
+	err := s.auth.Users.SetDisabled(ctx, email, disabled)
 	if err != nil {
 		if errors.Is(err, auth.ErrUserNotFound) {
 			return notFound()
 		}
-		return httpErr(http.StatusInternalServerError, "load user", err)
-	}
-	user.Disabled = disabled
-	err = s.auth.Users.Save(ctx, user)
-	if err != nil {
 		return httpErr(http.StatusInternalServerError, "save user", err)
 	}
 	if !disabled {

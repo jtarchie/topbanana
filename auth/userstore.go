@@ -184,6 +184,8 @@ func (s *UserStore) Save(ctx context.Context, user *User) error {
 	}
 	if stored != nil {
 		user.Generation = stored.Generation
+		// A login holding a stale copy must not re-enable an account an admin just disabled; SetDisabled is its only writer.
+		user.Disabled = stored.Disabled
 	}
 	return s.putLocked(ctx, user)
 }
@@ -452,6 +454,24 @@ func (s *UserStore) RotateGeneration(ctx context.Context, email string) error {
 		return err
 	}
 	user.Generation = rand.Text()
+	return s.putLocked(ctx, user)
+}
+
+// SetDisabled is the only way to flip an existing account's Disabled bit; Save keeps the stored one so a stale copy cannot undo it.
+func (s *UserStore) SetDisabled(ctx context.Context, email string, disabled bool) error {
+	email = NormalizeEmail(email)
+	lock := s.lockFor(email)
+	lock.Lock()
+	defer lock.Unlock()
+
+	user, err := s.readLocked(ctx, email)
+	if err != nil {
+		return err
+	}
+	if user == nil {
+		return ErrUserNotFound
+	}
+	user.Disabled = disabled
 	return s.putLocked(ctx, user)
 }
 
