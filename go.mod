@@ -13,7 +13,7 @@ require (
 	github.com/aws/smithy-go v1.31.2
 	github.com/chromedp/cdproto v0.0.0-20260922220944-a19bff23514f
 	github.com/chromedp/chromedp v0.16.0
-	github.com/dop251/goja v0.0.0-20261217183848-33019b5bd0fd
+	github.com/dop251/goja v0.0.0-20261218234239-9cb56fad7b37
 	github.com/egregors/passkey v1.1.2
 	github.com/go-resty/resty/v2 v2.17.2
 	github.com/go-webauthn/webauthn v0.18.2
@@ -35,7 +35,7 @@ require (
 	golang.org/x/sync v0.25.0
 	golang.org/x/time v0.16.0
 	google.golang.org/adk/v2 v2.11.0
-	google.golang.org/genai v1.84.0
+	google.golang.org/genai v1.85.0
 )
 
 require (
@@ -44,7 +44,7 @@ require (
 )
 
 require (
-	charm.land/catwalk/v3 v3.13.3 // indirect
+	charm.land/catwalk/v3 v3.14.1 // indirect
 	cloud.google.com/go v0.123.0 // indirect
 	cloud.google.com/go/auth v0.24.8 // indirect
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
